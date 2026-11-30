@@ -30,12 +30,15 @@ import (
 // singleton, so section 13.1's "one fake is one account" test can build a
 // whole server over two fakes, its own clock and its own temporary directory.
 type HandlerDeps struct {
-	Freshness  *core.Freshener
-	Store      *store.Store
-	Sessions   *store.SessionStore
-	Supervisor *accounts.Supervisor
-	Authz      *authz.Service
-	Settings   *settings.Settings
+	Freshness *core.Freshener
+	// RefreshWait overrides how long a read waits for a live refresh. Zero
+	// means the defaults; tests shorten it.
+	RefreshWait time.Duration
+	Store       *store.Store
+	Sessions    *store.SessionStore
+	Supervisor  *accounts.Supervisor
+	Authz       *authz.Service
+	Settings    *settings.Settings
 	// OAuth is the authorization server of spec section 9. The admin routes
 	// of section 9.5 delegate to it; it is nil in a narrow unit test, and
 	// those routes then answer internal_error rather than pretending.

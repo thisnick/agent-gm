@@ -353,7 +353,14 @@ Sends always refresh destination metadata before capability checks and sending.
 Concurrent refreshes are serialized per account with freshness rechecked after
 waiting. Successful refresh start (catch-up cutoff) and completion (freshness) times are persisted by account/scope only
 after the fetch finishes; failed refreshes surface errors and do not advance
-freshness. Signed-out historical reads remain available. See
+freshness. Signed-out historical reads remain available. A read waits a bounded
+time for its refresh (3 s; 10 s for a single thread). If the refresh is still
+running and that scope has been refreshed before, the read answers from stored
+data with a `stale_data:` entry in `warnings` naming the last refresh time, and
+the refresh continues in the background (owner decision, 2026-11-30). A sweep
+that finds the phone's latest message missing walks back far enough to reach it
+whatever its cutoff; if a completed walk does not yield it, that ID is not
+asked for again for 24 hours or until restart. See
 `docs/background-experiment.md` for details. These rules supersede the original
 push rollout's no-periodic-sweep and database-only-read rules below.
 

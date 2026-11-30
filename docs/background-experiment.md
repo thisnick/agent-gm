@@ -61,7 +61,10 @@ per included folder when stale. Direct thread reads refresh that thread's
 metadata and messages, including threads outside the recent list. Contacts have
 a separate one-minute freshness window. Signed-out history remains readable
 without a live refresh; a failed required refresh on a paired account returns
-an error instead of silently presenting stale data as current.
+an error instead of silently presenting stale data as current. A refresh that
+is merely slow (over 3 s, or 10 s for a single thread) continues in the
+background while the read returns stored data with a `stale_data:` warning that
+names the last refresh time. A scope never refreshed before is waited for.
 
 Successful refresh start and completion times are persisted in `refresh_state`, by account and
 scope (`conversations`, `contacts`, or conversation ID). Completion time controls the one-minute freshness window. Start times are committed
@@ -78,7 +81,8 @@ thread's message checkpoint unless messages were also fetched. Existing send
 idempotency and uncertain-outcome handling remain in effect.
 
 Safe application logs record refresh start/completion/failure and push receipt
-and completion. The encrypted push sidecar also stores last receipt/completion
+and completion. Refresh lines carry timings (`open_ms`, `list_ms`, `work_ms`,
+`drain_ms`, `total_ms`), `threads_fetched`, and on failure the error `code`. The encrypted push sidecar also stores last receipt/completion
 timestamps. No message bodies, phone numbers, push URLs or keys are logged.
 
 Schema migration 8 adds freshness state. Back up data before upgrading. An older
