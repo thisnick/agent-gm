@@ -1,5 +1,11 @@
 # @agent-gm/cli
 
+## 1.4.6
+
+### Patch Changes
+
+- 45e2c49: A text that arrives by push now moves its thread to the top of the list and marks it unread straight away, instead of at the next refresh. The `stale_data:` warning no longer implies that received messages are missing.
+
 ## 1.4.5
 
 ### Patch Changes
