@@ -18,6 +18,109 @@ const RefreshTTL = time.Minute
 type Freshener struct {
 	mu    sync.Mutex
 	gates map[string]chan struct{}
+	// flights holds the read refreshes in progress, by account and scope, so
+	// concurrent reads join one instead of each starting their own.
+	flights map[string]*flight
+	// absent remembers, per conversation, a latest-message ID the phone named
+	// but a completed fetch did not yield (an ignored status, say). It is
+	// in memory on purpose: a restart simply checks each thread once more.
+	absent map[string]absentLatest
+}
+
+type flight struct {
+	done chan struct{}
+	err  error
+}
+
+type absentLatest struct {
+	messageID string
+	at        time.Time
+}
+
+// absentTTL bounds how long a thread's unobtainable latest message is trusted
+// to stay unobtainable.
+const absentTTL = 24 * time.Hour
+
+// readRefreshTimeout bounds a refresh a read started and stopped waiting for.
+const readRefreshTimeout = 3 * time.Minute
+
+func (f *Freshener) latestKnownAbsent(a *Account, conversationID, messageID string) bool {
+	if f == nil {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e, ok := f.absent[conversationID]
+	return ok && e.messageID == messageID && a.now().Sub(e.at) < absentTTL
+}
+
+func (f *Freshener) setLatestAbsent(a *Account, conversationID, messageID string) {
+	if f == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.absent == nil {
+		f.absent = make(map[string]absentLatest)
+	}
+	f.absent[conversationID] = absentLatest{messageID: messageID, at: a.now()}
+}
+
+// RefreshWithin is Refresh for a read that should not outwait its caller. It
+// waits at most wait; if the refresh is still running then, and this scope has
+// been refreshed before, it reports the time of that earlier refresh in
+// staleSince and leaves the refresh to finish for the next read. A scope that
+// has never been refreshed has nothing to fall back on, so it is waited for.
+// A refresh that fails within the wait is an error, as it is for Refresh.
+func (f *Freshener) RefreshWithin(ctx context.Context, a *Account, scope string, wait time.Duration) (staleSince time.Time, err error) {
+	last, err := a.Store.LastRefresh(ctx, a.ID, scope)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if last == 0 {
+		return time.Time{}, f.Refresh(ctx, a, scope, false)
+	}
+	fl := f.startFlight(ctx, a, scope)
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-fl.done:
+		return time.Time{}, fl.err
+	case <-ctx.Done():
+		return time.Time{}, ctx.Err()
+	case <-timer.C:
+		return time.UnixMilli(last).UTC(), nil
+	}
+}
+
+func (f *Freshener) startFlight(ctx context.Context, a *Account, scope string) *flight {
+	key := a.ID + "/" + scope
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if fl := f.flights[key]; fl != nil {
+		return fl
+	}
+	if f.flights == nil {
+		f.flights = make(map[string]*flight)
+	}
+	fl := &flight{done: make(chan struct{})}
+	f.flights[key] = fl
+	// Detached: the caller leaving must not cancel a refresh others joined.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readRefreshTimeout)
+	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				fl.err = fmt.Errorf("refresh %s panicked: %v", scope, p)
+			}
+			cancel()
+			f.mu.Lock()
+			delete(f.flights, key)
+			f.mu.Unlock()
+			close(fl.done)
+		}()
+		fl.err = f.Refresh(ctx, a, scope, false)
+	}()
+	return fl
 }
 
 func (f *Freshener) locked(ctx context.Context, id string, fn func() error) error {
@@ -38,6 +141,14 @@ func (f *Freshener) locked(ctx context.Context, id string, fn func() error) erro
 	}
 	defer func() { <-gate }()
 	return fn()
+}
+
+type sweepStatsKey struct{}
+
+// sweepStats is what one refresh reports about itself. One goroutine writes it.
+type sweepStats struct {
+	list    time.Duration
+	threads int
 }
 
 func withSession(ctx context.Context, a *Account, fn func(context.Context) error) error {
@@ -73,7 +184,15 @@ func (f *Freshener) refresh(ctx context.Context, a *Account, scope string, force
 		if a.Log != nil {
 			a.Log.Info("refresh started", "account_id", a.ID, "scope", scope)
 		}
+		// Where the time went: opening the session, the work itself, and the
+		// drain that closes it. Wall time, because the clock may be a fake.
+		begin := time.Now()
+		var opened, worked time.Time
+		stats := &sweepStats{}
 		err = withSession(ctx, a, func(ctx context.Context) error {
+			opened = time.Now()
+			defer func() { worked = time.Now() }()
+			ctx = context.WithValue(ctx, sweepStatsKey{}, stats)
 			switch scope {
 			case "conversations":
 				since, e := a.SweepSince(ctx)
@@ -115,10 +234,20 @@ func (f *Freshener) refresh(ctx context.Context, a *Account, scope string, force
 			err = a.Store.SetLastRefresh(ctx, a.ID, scope, started.UnixMilli(), a.now().UnixMilli())
 		}
 		if a.Log != nil {
+			fields := []any{"account_id", a.ID, "scope", scope, "total_ms", time.Since(begin).Milliseconds()}
+			if !opened.IsZero() {
+				fields = append(fields,
+					"open_ms", opened.Sub(begin).Milliseconds(),
+					"work_ms", worked.Sub(opened).Milliseconds(),
+					"drain_ms", time.Since(worked).Milliseconds(),
+					"list_ms", stats.list.Milliseconds(),
+					"threads_fetched", stats.threads)
+			}
 			if err != nil {
-				a.Log.Warn("refresh failed", "account_id", a.ID, "scope", scope)
+				// The code only: an upstream error string can carry a URL.
+				a.Log.Warn("refresh failed", append(fields, "code", string(apierr.From(err).Code))...)
 			} else {
-				a.Log.Info("refresh completed", "account_id", a.ID, "scope", scope)
+				a.Log.Info("refresh completed", fields...)
 			}
 		}
 		if err != nil {

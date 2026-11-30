@@ -31,3 +31,13 @@ func (s *Store) RefreshSince(ctx context.Context, accountID, scope string) (int6
 	}
 	return at, err
 }
+
+// NewestMessageMS is the send time of the newest message held for one
+// conversation, or 0 when none is.
+func (s *Store) NewestMessageMS(ctx context.Context, conversationID string) (int64, error) {
+	var at sql.NullInt64
+	err := s.read.QueryRowContext(ctx, `
+		-- all-accounts: a conv_ ID already carries its account (section 4.1).
+		SELECT MAX(sent_at_ms) FROM messages WHERE conversation_id = ?`, conversationID).Scan(&at)
+	return at.Int64, err
+}

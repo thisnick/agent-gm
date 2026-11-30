@@ -58,6 +58,12 @@ func (a *Account) reconcile(ctx context.Context, since time.Time) error {
 	}
 	in := a.Ingest()
 
+	stats, _ := ctx.Value(sweepStatsKey{}).(*sweepStats)
+	if stats == nil {
+		stats = &sweepStats{}
+	}
+	listing := time.Now()
+
 	// 1.
 	convs, err := a.Backend.ListConversations(ctx, gm.FolderInbox, a.Config.ConversationPageSize)
 	if err != nil {
@@ -70,13 +76,14 @@ func (a *Account) reconcile(ctx context.Context, since time.Time) error {
 		}
 		convs = append(convs, arch...)
 	}
+	stats.list = time.Since(listing)
 
 	for _, c := range convs {
 		// 2. The decision is made against what is STORED, before the
 		// conversation upsert below overwrites it: after the upsert, a
 		// conversation whose newest message we lost looks identical to one we
 		// are up to date with.
-		need, err := a.needsFetch(ctx, c, sinceMS)
+		need, boundMS, err := a.needsFetch(ctx, c, sinceMS)
 		if err != nil {
 			return err
 		}
@@ -86,8 +93,19 @@ func (a *Account) reconcile(ctx context.Context, since time.Time) error {
 		if !need {
 			continue
 		}
-		if err := a.sweepConversation(ctx, c, sinceMS); err != nil {
+		stats.threads++
+		if err := a.sweepConversation(ctx, c, boundMS); err != nil {
 			return err
+		}
+		// Fetched all the way back and still not held: the phone does not
+		// return it, or ingest drops its status. Asking again every sweep
+		// would cost a round trip each time and learn nothing.
+		held, err := a.holdsLatest(ctx, c)
+		if err != nil {
+			return err
+		}
+		if !held {
+			a.Freshness.setLatestAbsent(a, store.ConversationID(a.ID, c.SourceID), c.LatestMessageID)
 		}
 	}
 
@@ -99,33 +117,57 @@ func (a *Account) reconcile(ctx context.Context, since time.Time) error {
 	return nil
 }
 
-func (a *Account) needsFetch(ctx context.Context, c gm.Conversation, sinceMS int64) (bool, error) {
+func (a *Account) needsFetch(ctx context.Context, c gm.Conversation, sinceMS int64) (need bool, boundMS int64, err error) {
 	stored, err := a.Store.Conversation(ctx, store.ConversationID(a.ID, c.SourceID))
 	if errors.Is(err, sql.ErrNoRows) {
 		// A conversation we have never seen: everything in it is missing.
-		return true, nil
+		return true, sinceMS, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("sweep: reading conversation: %w", err)
+		return false, 0, fmt.Errorf("sweep: reading conversation: %w", err)
+	}
+	// The half of the rule that catches real loss: the thread's newest
+	// message, as Google reports it, is not a row we hold. That message may be
+	// older than `since`, so the walk has to reach it rather than stop there.
+	held, err := a.holdsLatest(ctx, c)
+	if err != nil {
+		return false, 0, err
+	}
+	if !held && !a.Freshness.latestKnownAbsent(a, stored.ID, c.LatestMessageID) {
+		bound := sinceMS
+		if !c.LastActivity.IsZero() && c.LastActivity.UnixMilli() < bound {
+			bound = c.LastActivity.UnixMilli()
+		}
+		newest, err := a.Store.NewestMessageMS(ctx, stored.ID)
+		if err != nil {
+			return false, 0, fmt.Errorf("sweep: reading newest message: %w", err)
+		}
+		if newest > 0 && newest < bound {
+			bound = newest
+		}
+		return true, bound, nil
 	}
 	activity := stored.LastActivityMS
 	if !c.LastActivity.IsZero() && c.LastActivity.UnixMilli() > activity {
 		activity = c.LastActivity.UnixMilli()
 	}
-	if activity > sinceMS {
+	return activity > sinceMS, sinceMS, nil
+}
+
+// holdsLatest reports whether the message Google names as the thread's newest
+// is a row this account holds. A thread that names none is not missing one.
+func (a *Account) holdsLatest(ctx context.Context, c gm.Conversation) (bool, error) {
+	if c.LatestMessageID == "" {
 		return true, nil
 	}
-	// The other half of the rule, and the half that catches real loss: the
-	// thread's newest message, as Google reports it, is not a row we hold.
-	if c.LatestMessageID != "" {
-		want := store.MessageID(a.ID, c.SourceID, c.LatestMessageID)
-		if _, err := a.Store.Message(ctx, want); errors.Is(err, sql.ErrNoRows) {
-			return true, nil
-		} else if err != nil {
-			return false, fmt.Errorf("sweep: checking latest message: %w", err)
-		}
+	_, err := a.Store.Message(ctx, store.MessageID(a.ID, c.SourceID, c.LatestMessageID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
 	}
-	return false, nil
+	if err != nil {
+		return false, fmt.Errorf("sweep: checking latest message: %w", err)
+	}
+	return true, nil
 }
 
 // sweepConversation walks one thread back until a message older than `since`
