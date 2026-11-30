@@ -71,7 +71,7 @@ A bump with no entry here is a bump nobody can review later.
 Fifteen upstream commits, 2026-11-23 to 2026-11-28 (the pseudo-version stays
 `v0.2611.1-…`, now `v0.2611.1-0.20261129001336-5dee8050c9ec`). Nine are
 `pkg/connector` only and are not vendored: `cfaf697`, `fb0f764`, `bd9de45`,
-`f3838c9`, `67e3c99`, `6b4d176`, `6d8ba56` (backfill/chatsync/portal fixes),
+`f3838c9`, `67e3c99`, `6b4d176`, `6d8ba56` (backfill and chat-sync fixes),
 and `7e6fc9b` / `7ea3fd9` (localizable login messages, which also moved the
 nested module's `go.mau.fi/util` and `maunium.net/go/mautrix`). Six touch the
 vendored `pkg/libgm`:
