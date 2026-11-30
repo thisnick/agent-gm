@@ -52,7 +52,7 @@ func (d *HandlerDeps) refreshRead(r *Request, accountID, scope string) error {
 			return err
 		}
 		if !staleSince.IsZero() {
-			r.Warn(fmt.Sprintf("stale_data: account %s is still refreshing from the phone; these results were last refreshed at %s. Call again shortly for current results.",
+			r.Warn(fmt.Sprintf("stale_data: account %s is still refreshing from the phone; the last full refresh was at %s. Messages received since then are included where they have already arrived. Call again shortly for current results.",
 				ref.ID, staleSince.Format(time.RFC3339)))
 		}
 	}

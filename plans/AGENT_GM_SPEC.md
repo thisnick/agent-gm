@@ -1859,6 +1859,10 @@ replace its participant set.
   database lacks — it uses it only to suppress side effects: an `IsOld`
   message never triggers an operation resolution, never bumps
   `last_activity_ms` past a newer value, and is never counted as "new".
+  It does move `last_activity_ms` *forward*, because in push mode every message
+  arrives flagged `IsOld`. A newly stored incoming message that does so also
+  sets the conversation's `unread`; the next refresh replaces that with the
+  phone's own answer.
 - **Three layers of dedup**, in order:
   1. `libgm`'s own 8-entry (id, payload hash) window (§3.4). Too small to rely
      on, and on a hit it abandons the rest of the batch; Agent GM assumes it
