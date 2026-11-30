@@ -1,5 +1,13 @@
 # @agent-gm/cli
 
+## 1.4.5
+
+### Patch Changes
+
+- 4ce565b: Bump the pinned mautrix-gmessages (libgm) dependency from ed5dc19 to 5dee805, carrying the maintained background-session patch forward unchanged (it applies cleanly). Upstream's `MarkRead` no longer waits for the phone to answer, so a mark-read operation succeeds once Google accepts it. Three permission-denied answers in a row, or twenty data events in a row that fail to decrypt, now raise a fatal listen error, which moves the account to `error`. Post-write transport failures and response timeouts are wrapped in a new `ErrNoServerResponse`. The protobufs gain link previews and mute/mark-unread conversation actions. The nested module moves to newer `go.mau.fi/util` and `maunium.net/go/mautrix` pre-releases. ConfigVersion is unchanged. The live gate of spec §3.6(d) has not yet been run.
+- 3b1d009: Bump the pinned mautrix-gmessages (libgm) dependency from f756f0c to ed5dc19, carrying the maintained background-session patch forward unchanged (it applies cleanly). Upstream's `SetTyping` now takes an explicit typing flag (Agent GM keeps sending "typing"), adds a `PairedPhoneRegistered` check for a paired phone removed from the Google account, stops counting a closed recovery ping as a response, and moves the nested module to newer `go.mau.fi/util` and `golang.org/x` releases. ConfigVersion is unchanged. The live gate of spec §3.6(d) has not yet been run.
+- c7ea770: Reads no longer wait out a slow refresh: after 3 seconds (10 for a single thread) they answer from stored data with a `stale_data:` warning, and the refresh finishes in the background. The sweep now recovers a missing latest message that is older than its cutoff, and stops re-fetching threads whose latest message cannot be obtained. Refresh logs carry timings and an error code.
+
 ## 1.4.4
 
 ### Patch Changes
