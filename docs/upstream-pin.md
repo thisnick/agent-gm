@@ -9,7 +9,7 @@ page is the record they write to.
 
 | Dependency | Pinned | Why this one | Bumped on |
 |---|---|---|---|
-| `go.mau.fi/mautrix-gmessages` (`pkg/libgm`) | `ed5dc19eb2b4149ee242cf000c86a7150dca9947` (`ed5dc19`), `ConfigVersion` 2026.9.2 (unchanged) | The Google Messages client library. Its `ConfigVersion` must be current enough for Google to accept conversation creation | `f756f0c` → `ed5dc19`, automated gate only — **live gate outstanding**; see Bumps below |
+| `go.mau.fi/mautrix-gmessages` (`pkg/libgm`) | `5dee8050c9ec13c3667b1052e66f3cd29c6b6414` (`5dee805`), `ConfigVersion` 2026.9.2 (unchanged) | The Google Messages client library. Its `ConfigVersion` must be current enough for Google to accept conversation creation | `ed5dc19` → `5dee805`, automated gate only — **live gate outstanding**; see Bumps below |
 | `github.com/modelcontextprotocol/go-sdk` | `v1.7.0` | The MCP protocol layer. It decides the JSON-RPC framing, the `WWW-Authenticate` challenge on `/mcp` and the RFC 9728 handler | initial pin, `v1.0.0` |
 | Node | `22` (`devbox.json`, and `actions/setup-node` in `release.yml`) | Runs the `@agent-gm/cli` postinstall shim and packs the npm tarball | initial pin, `v1.0.0` |
 | npm | `>= 11.5.1`, installed into a scratch prefix by `release.yml` and passed to `scripts/release.sh` as `AGENT_GM_NPM` | Trusted publishing (OIDC) is not implemented before 11.5.1: an older npm publishes unauthenticated and the registry answers `404`. Node 22 ships npm 10 | `v1.0.1` |
@@ -65,6 +65,93 @@ without cloning anything:
 A bump with no entry here is a bump nobody can review later.
 
 ## Bumps
+
+## `libgm` ed5dc19 → 5dee805 (unreleased, live gate outstanding)
+
+Fifteen upstream commits, 2026-11-23 to 2026-11-28 (the pseudo-version stays
+`v0.2611.1-…`, now `v0.2611.1-0.20261129001336-5dee8050c9ec`). Nine are
+`pkg/connector` only and are not vendored: `cfaf697`, `fb0f764`, `bd9de45`,
+`f3838c9`, `67e3c99`, `6b4d176`, `6d8ba56` (backfill/chatsync/portal fixes),
+and `7e6fc9b` / `7ea3fd9` (localizable login messages, which also moved the
+nested module's `go.mau.fi/util` and `maunium.net/go/mautrix`). Six touch the
+vendored `pkg/libgm`:
+
+- `0f21ed9` — `conversations.proto` / `.pb.go`: `Message` gains
+  `LinkPreview linkPreview = 13` (new message `LinkPreview {URL, title,
+  description, imageURL, domain}`). Agent GM does not read it yet.
+- `cdbe4a4` — `session_handler.go`: request POSTs are factored into
+  `postMessage`, which counts consecutive `events.ErrCallerNoPermission`
+  (403) answers and, on the third in a row, triggers
+  `events.ListenFatalError{ErrPairingPermissionDenied}` (new exported
+  sentinel). The event does not stop the long poll. `translateError` maps the
+  wrapped error to `gm.ErrCallerNoPermission`, so `IsFatalListenError` is
+  false and the supervisor moves the account to `error` / `listen_error`
+  rather than `signed_out`.
+- `5994925` — `crypto/aesctr.go` exports `ErrHMACMismatch`;
+  `HandleRPCMsg` (`event_handler.go`) counts consecutive HMAC failures from
+  this pairing's browser/mobile pair (honouring `skipCount`) in a new
+  `Client.hmacFailures atomic.Int32`, and at 20 triggers
+  `events.ListenFatalError{ErrPairingKeysRejected}` (new exported sentinel);
+  any successfully decrypted data event resets it. Same mapping as above:
+  `error` / `listen_error`, not `signed_out`. This runs in `RunBackground`
+  sessions too.
+- `d07c0a5` — `session_handler.go`: when an async request's POST fails after
+  the request body was fully written and the error is not an
+  `events.HTTPError`, the error is wrapped in new sentinel
+  `ErrNoServerResponse` ("request was sent, but the server didn't respond");
+  a context expiry while waiting for the phone's response is also wrapped as
+  `ErrNoServerResponse: <ctx err>`. `errors.Is(err, context.*)` still holds.
+  Agent GM does not translate `ErrNoServerResponse` yet, so these still
+  settle as `failed`; upstream treats them as "may have reached Google" and
+  keeps the send pending. See the follow-up note below.
+- `4f24c49` — `client.proto` / `.pb.go`: `ConversationActionStatus` gains
+  `MUTE_CONVERSATION = 5`, `UNMUTE_CONVERSATION = 6` and `MARK_UNREAD = 14`.
+  The `UpdateConversation` comment in `internal/gm/libgm.go` (no
+  mark-unread action at the pin) is now out of date; not changed here.
+- `5dee805` — `methods.go`: `MarkRead` no longer waits for the phone's
+  response. It sends via `sendAsyncMessageWithID`, returns `nil` once Google
+  accepts the POST, and cancels the response waiter after
+  `responseHardTimeout`. Agent GM's `mark_read` operation therefore settles
+  `succeeded` on HTTP acceptance and can no longer go `pending` with
+  `phone_not_responding`. Signature unchanged.
+
+- **`ConfigVersion`**: 2026.9.2 → 2026.9.2 (unchanged).
+- **Symbols in spec §3.1 that changed**: `MarkRead` behaviour (above; spec
+  row updated). Added: `ErrNoServerResponse`, `ErrPairingPermissionDenied`,
+  `ErrPairingKeysRejected`, `crypto.ErrHMACMismatch`.
+- **Delivery-state and event vocabulary**: `ConversationActionStatus` +3
+  values (above). No new event types; `ListenFatalError` has two new causes.
+- **Wire behaviour that changed**: `MarkRead` is fire-and-forget; three 403s
+  in a row or twenty HMAC failures in a row now raise `ListenFatalError`.
+- **`go.mod` in the nested module**: `go.mau.fi/util` v0.11.1 →
+  `v0.11.2-0.20261123232031-42f343a1bef8`, `maunium.net/go/mautrix` v0.33.0 →
+  `v0.33.1-0.20261124203058-ef9b6a2833c4`. The root `go.mod` was re-tidied:
+  `go.mau.fi/util` raised to match.
+- **Interaction with the maintained patch**: nothing retired, nothing added;
+  the patch applies cleanly to pristine `5dee805` (the `session_handler.go`
+  hunks moved by +25 lines, `client.go` by +1) and was regenerated.
+  New-base reconstruction matches the vendored tree exactly, including
+  `go.mod`, `go.sum` and both licenses. `sendAckRequestContext` still uses
+  `makeProtobufHTTPRequest` directly, so ACK 403s are not counted by the new
+  `postMessage` permission-denied counter.
+- **Race suppressions**: `HandleRPCMsg` now also reads/writes `skipCount`
+  on the HMAC-failure path; it is already covered by the existing
+  `race_top:` entry. `hmacFailures` and `permissionDenials` are atomics.
+- **Follow-ups (not in this bump)**: decide whether `ErrNoServerResponse` on
+  sends should map to `pending` (D5 currently reserves `pending` for
+  `ErrPhoneNotResponding` only); decide whether the two new
+  `ListenFatalError` causes should be `signed_out` (re-pair needed) rather
+  than `error`; consider exposing `MARK_UNREAD`/mute via `UpdateConversation`.
+- **Gate**: automated only — `pin-consistency`, `go build`, `go vet`, root
+  `go test ./... -race` (one run hit a timing flake in
+  `TestRefreshCookiesReconnectsSignedOutAccountWithoutProcessRestart`, fake
+  backend, passes in isolation and on rerun on both old and new pins), the
+  nested `pkg/libgm` race test, `fixture-validation` against a `5dee805`
+  checkout, `conformance` (baseline holds), `lint-names`, `no-real-numbers`,
+  `no-deployment-host`. `golangci-lint` was not run locally; CI runs it.
+  **Live gate**: **not recorded**; spec §3.6(d) requires the maintainer to
+  pair, list, send one text and receive a reply by hand. Also exercise
+  mark-read (now fire-and-forget).
 
 ## `libgm` f756f0c → ed5dc19 (unreleased, live gate outstanding)
 

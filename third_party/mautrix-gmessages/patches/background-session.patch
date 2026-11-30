@@ -147,7 +147,7 @@ index 0000000..b9f0dc2
 +	}
 +}
 diff --git a/pkg/libgm/client.go b/pkg/libgm/client.go
-index 1e24f14..583004f 100644
+index 8f519da..f5aa393 100644
 --- a/pkg/libgm/client.go
 +++ b/pkg/libgm/client.go
 @@ -146,9 +146,11 @@ const DefaultBugleDefaultCheckInterval = 2*time.Hour + 55*time.Minute
@@ -165,7 +165,7 @@ index 1e24f14..583004f 100644
  
  	longPollingConn atomic.Pointer[io.ReadCloser]
  	listenID        int
-@@ -493,7 +495,7 @@ type PushKeys struct {
+@@ -494,7 +496,7 @@ type PushKeys struct {
  
  func (c *Client) RegisterPush(ctx context.Context, keys *PushKeys) error {
  	if c.PushKeys == nil || c.PushKeys.URL != keys.URL {
@@ -174,7 +174,7 @@ index 1e24f14..583004f 100644
  		if err != nil {
  			return fmt.Errorf("failed to refresh auth token: %w", err)
  		}
-@@ -525,6 +527,10 @@ func isFatalRefreshError(err error) bool {
+@@ -526,6 +528,10 @@ func isFatalRefreshError(err error) bool {
  }
  
  func (c *Client) refreshAuthToken(pushKeyOverride *PushKeys) error {
@@ -185,7 +185,7 @@ index 1e24f14..583004f 100644
  	if c.AuthData.Browser == nil || (time.Until(c.AuthData.TachyonExpiry) > RefreshTachyonBuffer && pushKeyOverride == nil) {
  		return nil
  	}
-@@ -582,7 +588,7 @@ func (c *Client) refreshAuthToken(pushKeyOverride *PushKeys) error {
+@@ -583,7 +589,7 @@ func (c *Client) refreshAuthToken(pushKeyOverride *PushKeys) error {
  	}
  
  	resp, err := typedHTTPResponse[*gmproto.RegisterRefreshResponse](
@@ -326,10 +326,10 @@ index 18e55e8..6c4a0c3 100644
  	go func() {
  		err := c.Reconnect(context.TODO())
 diff --git a/pkg/libgm/session_handler.go b/pkg/libgm/session_handler.go
-index 42852dd..ab33645 100644
+index 556492e..d9bf392 100644
 --- a/pkg/libgm/session_handler.go
 +++ b/pkg/libgm/session_handler.go
-@@ -381,15 +381,19 @@ func (s *SessionHandler) stopAckInterval() {
+@@ -406,15 +406,19 @@ func (s *SessionHandler) stopAckInterval() {
  }
  
  func (s *SessionHandler) sendAckRequest() {
@@ -351,7 +351,7 @@ index 42852dd..ab33645 100644
  	}
  	ackMessages := make([]*gmproto.AckMessageRequest_Message, len(dataToAck))
  	for i, reqID := range dataToAck {
-@@ -428,4 +432,5 @@ func (s *SessionHandler) sendAckRequest() {
+@@ -453,4 +457,5 @@ func (s *SessionHandler) sendAckRequest() {
  	} else {
  		s.client.Logger.Trace().Strs("message_ids", dataToAck).Msg("Sent acks")
  	}
