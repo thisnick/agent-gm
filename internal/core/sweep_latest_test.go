@@ -63,3 +63,24 @@ func TestSweepDoesNotRefetchUnobtainableLatest(t *testing.T) {
 		t.Fatalf("new latest message not fetched: %d messages", got)
 	}
 }
+
+// A thread first seen by a sweep, whose only message predates the cutoff, is
+// not written off as unobtainable before anything walked back to it.
+func TestSweepReachesLatestOfNewlySeenThread(t *testing.T) {
+	h := newHarness(t)
+	h.Account.Freshness = &core.Freshener{}
+	if err := h.Account.Reconcile(h.ctx(), h.Clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	first := message(convA, 1, h.Clock.Now().Add(-2*time.Hour))
+	h.Backend.SeedMessage(first)
+	c := gm.Conversation{SourceID: convA, Name: "New", Type: gm.ConversationTypeRCS, Folder: gm.FolderInbox,
+		LatestMessageID: first.SourceID, LastActivity: first.Timestamp}
+	h.Backend.SeedConversation(c)
+	if err := h.Account.Reconcile(h.ctx(), h.Clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.countMessages(store.ConversationID(h.Account.ID, convA)); got != 1 {
+		t.Fatalf("new thread's latest message not reached: %d messages", got)
+	}
+}

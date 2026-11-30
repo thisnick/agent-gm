@@ -104,7 +104,7 @@ func (a *Account) reconcile(ctx context.Context, since time.Time) error {
 		if err != nil {
 			return err
 		}
-		if !held {
+		if !held && !c.LastActivity.IsZero() && boundMS <= c.LastActivity.UnixMilli() {
 			a.Freshness.setLatestAbsent(a, store.ConversationID(a.ID, c.SourceID), c.LatestMessageID)
 		}
 	}
@@ -121,7 +121,7 @@ func (a *Account) needsFetch(ctx context.Context, c gm.Conversation, sinceMS int
 	stored, err := a.Store.Conversation(ctx, store.ConversationID(a.ID, c.SourceID))
 	if errors.Is(err, sql.ErrNoRows) {
 		// A conversation we have never seen: everything in it is missing.
-		return true, sinceMS, nil
+		return true, boundToLatest(c, sinceMS), nil
 	}
 	if err != nil {
 		return false, 0, fmt.Errorf("sweep: reading conversation: %w", err)
@@ -134,10 +134,7 @@ func (a *Account) needsFetch(ctx context.Context, c gm.Conversation, sinceMS int
 		return false, 0, err
 	}
 	if !held && !a.Freshness.latestKnownAbsent(a, stored.ID, c.LatestMessageID) {
-		bound := sinceMS
-		if !c.LastActivity.IsZero() && c.LastActivity.UnixMilli() < bound {
-			bound = c.LastActivity.UnixMilli()
-		}
+		bound := boundToLatest(c, sinceMS)
 		newest, err := a.Store.NewestMessageMS(ctx, stored.ID)
 		if err != nil {
 			return false, 0, fmt.Errorf("sweep: reading newest message: %w", err)
@@ -152,6 +149,15 @@ func (a *Account) needsFetch(ctx context.Context, c gm.Conversation, sinceMS int
 		activity = c.LastActivity.UnixMilli()
 	}
 	return activity > sinceMS, sinceMS, nil
+}
+
+// boundToLatest is `since`, or the thread's own last activity when that is
+// older, so a walk reaches the thread's newest message either way.
+func boundToLatest(c gm.Conversation, sinceMS int64) int64 {
+	if !c.LastActivity.IsZero() && c.LastActivity.UnixMilli() < sinceMS {
+		return c.LastActivity.UnixMilli()
+	}
+	return sinceMS
 }
 
 // holdsLatest reports whether the message Google names as the thread's newest
