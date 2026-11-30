@@ -88,7 +88,7 @@ func (in *Ingester) IngestConversation(ctx context.Context, c gm.Conversation) (
 // message:
 //
 //   - never resolves an operation,
-//   - never bumps last_activity_ms past a newer value,
+//   - never bumps last_activity_ms past a newer value (nor does any other),
 //   - and is never counted as new.
 //
 // It is not used to decide whether to store -- an old event may carry
@@ -150,7 +150,7 @@ func (in *Ingester) IngestMessage(ctx context.Context, m gm.Message, isDM, isOld
 	}
 
 	// 9. Update the conversation's last_activity_ms and latest_message_id.
-	if err := in.applyActivity(ctx, m, res.ID, isOld); err != nil {
+	if err := in.applyActivity(ctx, m, res); err != nil {
 		return res, err
 	}
 	return res, nil
@@ -163,9 +163,10 @@ func (in *Ingester) IngestMessage(ctx context.Context, m gm.Message, isDM, isOld
 // must not happen at all when there is nothing to move -- a replay storm that
 // bumped updated_at_ms on every conversation would churn the WAL for no
 // change, which section 5.4 rules out in the same breath as the ordering
-// rule. An IsOld replay never gets here.
-func (in *Ingester) applyActivity(ctx context.Context, m gm.Message, messageID string, isOld bool) error {
-	if isOld || m.Timestamp.IsZero() {
+// rule. IsOld plays no part: in push mode every message arrives in a new
+// listener's backlog and is flagged old, including the one the push was for.
+func (in *Ingester) applyActivity(ctx context.Context, m gm.Message, res store.UpsertMessageResult) error {
+	if m.Timestamp.IsZero() {
 		return nil
 	}
 	convID := store.ConversationID(in.AccountID, m.ConversationID)
@@ -177,8 +178,16 @@ func (in *Ingester) applyActivity(ctx context.Context, m gm.Message, messageID s
 	if err == nil && activity <= current.LastActivityMS {
 		return nil
 	}
-	if err := in.Store.BumpConversationActivity(ctx, convID, messageID, activity); err != nil {
+	if err := in.Store.BumpConversationActivity(ctx, convID, res.ID, activity); err != nil {
 		return fmt.Errorf("bumping conversation activity: %w", err)
+	}
+	// In push mode the conversation event that would carry `unread` is in the
+	// same backlog and upstream drops it, so a newly arrived incoming message
+	// says it. The next refresh replaces this with the phone's own answer.
+	if res.Inserted && m.Direction() == gm.DirectionIncoming {
+		if err := in.Store.MarkConversationUnread(ctx, convID); err != nil {
+			return fmt.Errorf("marking conversation unread: %w", err)
+		}
 	}
 	return nil
 }

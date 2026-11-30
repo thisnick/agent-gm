@@ -326,6 +326,16 @@ func (s *Store) BumpConversationActivity(ctx context.Context, conversationID, la
 	})
 }
 
+// MarkConversationUnread records that a newer incoming message has arrived.
+func (s *Store) MarkConversationUnread(ctx context.Context, conversationID string) error {
+	return s.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			-- all-accounts: a conv_ ID already carries its account (section 4.1).
+			UPDATE conversations SET unread = 1 WHERE id = ?`, conversationID)
+		return err
+	})
+}
+
 const conversationColumns = `id, account_id, source_id, name, is_group, conversation_type,
 	send_mode_raw, folder, unread, pinned, read_only, force_rcs_eligible, default_outgoing_id,
 	latest_message_id, last_activity_ms, group_avatar_url, sim_payload_json, deleted_at_ms`
