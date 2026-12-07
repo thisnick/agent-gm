@@ -9,7 +9,7 @@ page is the record they write to.
 
 | Dependency | Pinned | Why this one | Bumped on |
 |---|---|---|---|
-| `go.mau.fi/mautrix-gmessages` (`pkg/libgm`) | `5dee8050c9ec13c3667b1052e66f3cd29c6b6414` (`5dee805`), `ConfigVersion` 2026.9.2 (unchanged) | The Google Messages client library. Its `ConfigVersion` must be current enough for Google to accept conversation creation | `ed5dc19` → `5dee805`, automated gate only — **live gate outstanding**; see Bumps below |
+| `go.mau.fi/mautrix-gmessages` (`pkg/libgm`) | `fd59202d5b5cfbd6e6433cabe85fbf775edaf340` (`fd59202`), `ConfigVersion` 2026.9.2 (unchanged) | The Google Messages client library. Its `ConfigVersion` must be current enough for Google to accept conversation creation | `5dee805` → `fd59202`, automated gate only — **live gate outstanding**; see Bumps below |
 | `github.com/modelcontextprotocol/go-sdk` | `v1.7.0` | The MCP protocol layer. It decides the JSON-RPC framing, the `WWW-Authenticate` challenge on `/mcp` and the RFC 9728 handler | initial pin, `v1.0.0` |
 | Node | `22` (`devbox.json`, and `actions/setup-node` in `release.yml`) | Runs the `@agent-gm/cli` postinstall shim and packs the npm tarball | initial pin, `v1.0.0` |
 | npm | `>= 11.5.1`, installed into a scratch prefix by `release.yml` and passed to `scripts/release.sh` as `AGENT_GM_NPM` | Trusted publishing (OIDC) is not implemented before 11.5.1: an older npm publishes unauthenticated and the registry answers `404`. Node 22 ships npm 10 | `v1.0.1` |
@@ -65,6 +65,131 @@ without cloning anything:
 A bump with no entry here is a bump nobody can review later.
 
 ## Bumps
+
+## `libgm` 5dee805 → fd59202 (unreleased, live gate outstanding)
+
+Twelve upstream commits, 2026-11-30 to 2026-12-03 (the pseudo-version stays
+`v0.2611.1-…`, now `v0.2611.1-0.20261203155623-fd59202d5b5c`). Two are
+outside the vendored paths and are not vendored: `7eeee65` (CI) and `0196ebe`
+(connector back-off when another browser keeps taking over). `93368f0` and
+`5c40ab9` are `pkg/connector` changes that only moved the nested module's
+`maunium.net/go/mautrix` pre-release. Eight touch the vendored `pkg/libgm`:
+
+- `6efd9a9`: `pair_google.go`. `cancelGaiaPairing` is exported as
+  `CancelGaiaPairing(ctx, *PairingSession) error`. It is nil-safe, sends at
+  most once per session (new `PairingSession.ended atomic.Bool`, which
+  `FinishGaiaPairing` also sets once the finish response arrives), and runs
+  under a fresh `GaiaCancelTimeout` (5 s) context detached from the caller's
+  cancellation. The cancel-failure warnings now log the cancel error rather
+  than the original one. Agent GM does not call it; `DoGaiaPairing` uses it
+  internally as before.
+- `35e8ebc`: `pair_google.go`, `authentication.proto`. Device enumeration in
+  `gaiaPrimaryDevices` now takes Android devices (`UnknownInt3` 1 or 4, with
+  a populated `Item8`) from `DeviceData.UnknownItems3` first, then falls back
+  to the old `UnknownItems2` `UnknownInt4 == 1` list, de-duplicated by reg
+  ID. When `AuthData.DestPhoneID` is already set, `StartGaiaPairing` no
+  longer uses `GaiaHackyDeviceSwitcher`. It targets the device with that ID,
+  or failing that the newest device with a larger ID seen within
+  `GaiaPhoneInactiveAfter` (48 h), and otherwise returns `ErrPhoneNotFound`.
+  A first pairing (`DestPhoneID == 0`) still uses
+  `primaryDevices[switcher % len]` after the newest-first sort.
+  `HasOtherGaiaPhone` now reports only a *newer* phone ID (`>` instead of
+  `!=`). `FinishGaiaPairing` decrypts the finish response's `UnknownBytes`
+  (AES-GCM with the request-crypto AES key) into new
+  `gmproto.GaiaPairingFinishData`. When that yields a device ID, the returned
+  phone ID is `"<sourceID>/<device ID>"` instead of
+  `"<sourceID>/<destRegDevice int>"`, and the old form is kept on new
+  `PairingSession.LegacyPhoneID`. Agent GM's `phone_id` column is opaque and
+  not an account key (spec §3.2 D28), so this is informational. A new pairing
+  may store the new shape.
+- `c213afe`: `client.go`. `postConnect` logs an `ErrPhoneNotResponding` from
+  `IsBugleDefault` as a warning instead of an error. Log level only.
+- `3d849ae`: `client.proto`, `methods.go`, `event_handler.go`. New
+  `LeaveRCSGroup`, `AddParticipantToRCSGroup` and
+  `RemoveParticipantFromRCSGroup` methods with request/response messages and
+  action-type mappings. Agent GM does not use them.
+- `471c345`: new `stickers.go` / `stickers.proto`. `ListStickerPacks` (a
+  separate `sticker-pa.googleapis.com` endpoint with its own
+  `util.StickerAPIKey`) and `DownloadSticker`. `DownloadAvatar` is factored
+  through a shared `downloadPublicFile`. Agent GM does not use them. No change
+  to the shared Google API key Agent GM relies on.
+- `89db461`: `methods.go`, `client.proto`. **Breaking:**
+  `ListContacts(ctx)` → `ListContacts(ctx, pageToken string)`.
+  `ListContactsRequest` gains `pageToken`/`query` and `ListContactsResponse`
+  gains `nextPageToken`. The adapter (`internal/gm/libgm.go`
+  `rawListContacts`) now passes `""`, so it still reads the first page only,
+  as before.
+- `9df4e49`: `longpoll.go`. The listen loop's three retry paths (token
+  refresh failure, listen-request error, HTTP ≥ 400) share a `retryIn`
+  helper. The **first** consecutive failure now retries after 2 s silently,
+  with no `ListenTemporaryError`. Later failures emit `ListenTemporaryError`
+  (when logged in) and back off `(n+1)*5` s. In background mode the second
+  consecutive failure ends the poll (previously: 4 s, then give up on the
+  next). The `!loggedIn` HTTP-error path no longer closes the body separately,
+  because `tryReadBody` closes it. `ListenRecovered` still fires on the first
+  successful connect.
+- `fd59202`: `client.go`, `pair.go`, `pair_google.go`. New
+  `Client.BrowserDetails *gmproto.BrowserDetails`, defaulted by `NewClient`
+  to the package-level `util.BrowserDetailsMessage` pointer. The QR
+  (`RegisterPhoneRelay`) and gaia pairing requests now send
+  `c.BrowserDetails`. Upstream's connector stops mutating the global and
+  assigns its own per-connector value to each client. Agent GM still mutates
+  `util.BrowserDetailsMessage.OS` once (`internal/gm/device.go`). Because
+  `NewClient` copies the same pointer, every client still sends the "Agent
+  GM" device name, so behaviour is unchanged. Assertion 22 was updated to pin
+  both facts (`NewClient`'s default and `c.BrowserDetails` in the gaia
+  request). Moving to a per-client value would be a cleaner follow-up.
+
+- **`ConfigVersion`**: 2026.9.2 → 2026.9.2 (unchanged).
+- **Symbols in spec §3.1 that changed**: `ListContacts` signature (spec row
+  updated); `StartGaiaPairing` device selection and `FinishGaiaPairing`'s
+  phone-ID shape (spec rows updated). Added: `CancelGaiaPairing`,
+  `GaiaCancelTimeout`, `PairingSession.DestDeviceID`/`LegacyPhoneID`,
+  `Client.BrowserDetails`, the three RCS-group methods, `ListStickerPacks`,
+  `DownloadSticker`.
+- **Delivery-state and event vocabulary**: no change to message statuses or
+  event types. New `ActionType` response mappings for the RCS-group actions.
+  New enums `AddParticipantToRCSGroupResponse.Status` and
+  `RemoveParticipantFromRCSGroupResponse.Result`.
+- **Wire behaviour that changed**: the first listen failure is retried after
+  2 s without a `ListenTemporaryError`. Re-pairing an account whose
+  `DestPhoneID` is set can now select a newer phone automatically.
+- **`go.mod` in the nested module**: `maunium.net/go/mautrix`
+  `v0.33.1-0.20261124203058-ef9b6a2833c4` →
+  `v0.33.1-0.20261201134405-8ab817763b0e`. The root `go.mod` needed only the
+  pin's pseudo-version, and `go mod tidy` left `go.sum` unchanged.
+- **Interaction with the maintained patch**: nothing retired and nothing
+  added, but **one hand-merge**. The `doLongPoll` hunk that adds the
+  `ctx.Err()` early return and `refreshAuthTokenContext(ctx, nil)` no longer
+  applied, because `9df4e49` rewrote the lines above it (`errorCount := 1` →
+  `errorCount := 0` / `errored` / `retryIn`). It was ported by intent: the
+  early return and the context-aware refresh sit at the top of the retry
+  loop as before, and the token-refresh and listen-request `time.Sleep`
+  retries became `waitBackgroundRetry(ctx, …)` again. The HTTP ≥ 400 retry
+  hunk, the recovery-pinger guard and the `readLongPoll` hunks applied as-is.
+  The `client.go` hunks moved by +6 lines and `pair_google.go` by +13. The
+  patch was regenerated, and new-base reconstruction matches the vendored
+  tree exactly, including `go.mod`, `go.sum`, both licenses and the
+  `build.sh` mode.
+- **Race suppressions**: no new shared state on the listen path (`retryIn`'s
+  counters are goroutine-local). `PairingSession.ended` is atomic.
+  Unchanged.
+- **Follow-ups (not in this bump)**: page through contacts with the new
+  `pageToken`/`nextPageToken` instead of reading only the first page; set
+  `Client.BrowserDetails` per client instead of mutating the global; the
+  earlier `ErrNoServerResponse` / `ListenFatalError`-cause follow-ups from
+  the `5dee805` entry still stand.
+- **Gate**: automated only. Passed: `pin-consistency`, `go build`, `go vet`,
+  the nested `pkg/libgm` race test, `fixture-validation` against a `fd59202`
+  checkout (after updating assertions 1, 16 and 22 for the moved code), and
+  `internal/gm` tests. Root `go test ./...` fails only in `internal/mcp`
+  (SDK-client `Unauthorized` / origin 401s). The same tests fail on an
+  untouched `main` checkout, so this bump did not cause them. One
+  `internal/wire` run flaked and passed on rerun. `golangci-lint`,
+  `conformance` and the live gate were not run here.
+  **Live gate**: **not recorded**. Spec §3.6(d) requires the maintainer to
+  pair, list, send one text and receive a reply by hand. A fresh pairing
+  also shows which phone-ID shape Google now returns.
 
 ## `libgm` ed5dc19 → 5dee805 (unreleased, live gate outstanding)
 

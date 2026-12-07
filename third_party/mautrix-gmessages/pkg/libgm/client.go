@@ -174,6 +174,7 @@ type Client struct {
 	conversationsFetchedOnce bool
 
 	GaiaHackyDeviceSwitcher int
+	BrowserDetails          *gmproto.BrowserDetails
 
 	PairCallback atomic.Pointer[func(data *gmproto.PairedData)]
 
@@ -209,6 +210,8 @@ func NewClient(authData *AuthData, pk *PushKeys, logger zerolog.Logger, httpSett
 		pingInterval:             1 * time.Minute,
 		alertTimeoutCount:        4,
 		dataReceiveCheckInterval: DefaultBugleDefaultCheckInterval,
+
+		BrowserDetails: util.BrowserDetailsMessage,
 	}
 	sessionHandler.client = cli
 	return cli
@@ -358,7 +361,10 @@ func (c *Client) postConnect() {
 	}()
 	bugleRes, err := c.IsBugleDefault(ctx)
 	close(doneChan)
-	if err != nil {
+	if errors.Is(err, ErrPhoneNotResponding) {
+		c.Logger.Warn().Err(err).Msg("Failed to check bugle default")
+		return
+	} else if err != nil {
 		c.Logger.Err(err).Msg("Failed to check bugle default")
 		return
 	}

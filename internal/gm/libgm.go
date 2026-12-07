@@ -220,7 +220,9 @@ func (b *LibGM) StartGooglePairing(ctx context.Context, cookies map[string]strin
 	b.auth.SetCookies(copyCookies(cookies))
 	// GaiaHackyDeviceSwitcher selects among several primary-looking devices
 	// as primaryDevices[switcher % len] after a newest-first sort. Surfaced
-	// as --device-index N (spec section 3.1).
+	// as --device-index N (spec section 3.1). Since fd59202 upstream ignores
+	// it when AuthData.DestPhoneID is already set and targets that phone (or
+	// a newer, recently seen one) instead.
 	b.client.GaiaHackyDeviceSwitcher = deviceIndex
 
 	// AuthData.Mobile is populated inside StartGaiaPairing, before the owner
@@ -427,7 +429,7 @@ func (b *LibGM) rawListMessages(ctx context.Context, convID string, count int, c
 }
 
 func (b *LibGM) rawListContacts(ctx context.Context) ([]Contact, error) {
-	resp, err := b.client.ListContacts(ctx)
+	resp, err := b.client.ListContacts(ctx, "")
 	if err != nil {
 		return nil, Classify(translateError(err))
 	}

@@ -221,7 +221,9 @@ type Cursor struct {
 
 // PairedDevice is what a completed gaia pairing produced.
 type PairedDevice struct {
-	// PhoneID is FinishGaiaPairing's "<mobile sourceID>/<destRegDevice int>".
+	// PhoneID is FinishGaiaPairing's "<mobile sourceID>/<destRegDevice int>",
+	// or "<mobile sourceID>/<device ID>" since fd59202 when Google's finish
+	// data carries a device ID. Opaque; not an account key.
 	PhoneID string
 	// AccountAddress is AuthData.Mobile.SourceID, lowercased: the Google
 	// account address, and the only stable account identifier at this pin
