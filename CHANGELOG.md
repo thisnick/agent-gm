@@ -16,6 +16,12 @@ tag: a tag is a label and a digest is evidence.
 
 Nothing yet.
 
+## [1.4.7] — 2026-12-07
+
+- Bump the pinned mautrix-gmessages (libgm) dependency from 5dee805 to fd59202, carrying the maintained background-session patch forward. One `doLongPoll` hunk was merged by hand because upstream reworked its retry bookkeeping. The first listen failure in a row now retries after 2 seconds without reporting a temporary listen error. In background sessions the second failure in a row ends the poll. Re-pairing an account that already has a recorded phone ID now targets that phone, or a newer recently seen one, instead of using `--device-index`. A new pairing may record a phone ID made from the phone's device ID instead of the old numeric form. `ListContacts` now takes a page token; Agent GM passes an empty one and still reads the first page only. Upstream also adds RCS-group membership methods, stickers, and a per-client `BrowserDetails` field. Agent GM uses none of them, and its "Agent GM" device name still reaches the phone. ConfigVersion is unchanged. The live gate of spec §3.6(d) has not yet been run.
+
+  Also fixes `/mcp` refusing every bearer token in tests once the wall clock passed the fixture authorization's 90-day deadline. The MCP SDK checks `TokenInfo.Expiration` against `time.Now()`, so Agent GM now gives it the remaining lifetime measured on the injected clock. Under the real clock this is unchanged.
+
 ## [1.4.6] — 2026-11-30
 
 - A text that arrives by push now moves its thread to the top of the list and marks it unread straight away, instead of at the next refresh. The `stale_data:` warning no longer implies that received messages are missing.
@@ -186,7 +192,8 @@ Agent GM *is* rather than what changed.
   gate was satisfied through the public URL with Codex CLI. Adding either
   later needs no code.
 
-[Unreleased]: https://github.com/thisnick/agent-gm/compare/v1.4.6...HEAD
+[Unreleased]: https://github.com/thisnick/agent-gm/compare/v1.4.7...HEAD
+[1.4.7]: https://github.com/thisnick/agent-gm/releases/tag/v1.4.7
 [1.4.6]: https://github.com/thisnick/agent-gm/releases/tag/v1.4.6
 [1.4.5]: https://github.com/thisnick/agent-gm/releases/tag/v1.4.5
 [1.4.4]: https://github.com/thisnick/agent-gm/releases/tag/v1.4.4
