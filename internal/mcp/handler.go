@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -344,11 +345,26 @@ func (h *Handler) verifyToken(ctx context.Context, token string, r *http.Request
 		// `Stateless` is reconsidered, the guard is already keyed on the
 		// authorization rather than being remembered.
 		UserID:     auth.ID,
-		Expiration: auth.ExpiresAt,
+		Expiration: h.sdkExpiration(auth.ExpiresAt),
 		Extra: map[string]any{
 			callerKey: &caller{auth: auth, bearer: token, source: source.Value},
 		},
 	}, nil
+}
+
+// sdkExpiration restates the authorization's deadline for the SDK's bearer
+// middleware, which compares `TokenInfo.Expiration` against the real
+// `time.Now()`. Agent GM measures every credential on its injected clock and
+// Authenticate has already refused anything expired on it, so the SDK is
+// handed the same remaining lifetime anchored to wall time. Under the real
+// clock this is the deadline itself; under a fake clock it stops the SDK
+// from rejecting a token that the injected clock still considers valid once
+// the wall date passes the fixture's deadline.
+func (h *Handler) sdkExpiration(deadline time.Time) time.Time {
+	if deadline.IsZero() {
+		return deadline
+	}
+	return time.Now().Add(deadline.Sub(h.cfg.Authz.Clock().Now()))
 }
 
 // singleBearerHeader is section 8.1's "exactly one Authorization header is

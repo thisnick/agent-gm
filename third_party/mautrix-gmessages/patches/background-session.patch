@@ -147,7 +147,7 @@ index 0000000..b9f0dc2
 +	}
 +}
 diff --git a/pkg/libgm/client.go b/pkg/libgm/client.go
-index 8f519da..f5aa393 100644
+index a0952bb..0f79e1a 100644
 --- a/pkg/libgm/client.go
 +++ b/pkg/libgm/client.go
 @@ -146,9 +146,11 @@ const DefaultBugleDefaultCheckInterval = 2*time.Hour + 55*time.Minute
@@ -165,7 +165,7 @@ index 8f519da..f5aa393 100644
  
  	longPollingConn atomic.Pointer[io.ReadCloser]
  	listenID        int
-@@ -494,7 +496,7 @@ type PushKeys struct {
+@@ -500,7 +502,7 @@ type PushKeys struct {
  
  func (c *Client) RegisterPush(ctx context.Context, keys *PushKeys) error {
  	if c.PushKeys == nil || c.PushKeys.URL != keys.URL {
@@ -174,7 +174,7 @@ index 8f519da..f5aa393 100644
  		if err != nil {
  			return fmt.Errorf("failed to refresh auth token: %w", err)
  		}
-@@ -526,6 +528,10 @@ func isFatalRefreshError(err error) bool {
+@@ -532,6 +534,10 @@ func isFatalRefreshError(err error) bool {
  }
  
  func (c *Client) refreshAuthToken(pushKeyOverride *PushKeys) error {
@@ -185,7 +185,7 @@ index 8f519da..f5aa393 100644
  	if c.AuthData.Browser == nil || (time.Until(c.AuthData.TachyonExpiry) > RefreshTachyonBuffer && pushKeyOverride == nil) {
  		return nil
  	}
-@@ -583,7 +589,7 @@ func (c *Client) refreshAuthToken(pushKeyOverride *PushKeys) error {
+@@ -589,7 +595,7 @@ func (c *Client) refreshAuthToken(pushKeyOverride *PushKeys) error {
  	}
  
  	resp, err := typedHTTPResponse[*gmproto.RegisterRefreshResponse](
@@ -198,7 +198,7 @@ diff --git a/pkg/libgm/gmproto/build.sh b/pkg/libgm/gmproto/build.sh
 old mode 100755
 new mode 100644
 diff --git a/pkg/libgm/longpoll.go b/pkg/libgm/longpoll.go
-index 540b2f0..d9c6b73 100644
+index ebe3b1d..6335c0c 100644
 --- a/pkg/libgm/longpoll.go
 +++ b/pkg/libgm/longpoll.go
 @@ -468,7 +468,7 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
@@ -210,8 +210,8 @@ index 540b2f0..d9c6b73 100644
  		stopDittoPinger := make(chan struct{})
  		defer close(stopDittoPinger)
  		go (&dittoPinger{
-@@ -485,7 +485,10 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
- 	errorCount := 1
+@@ -500,7 +500,10 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
+ 	}
  	var disconnectedAt time.Time
  	for c.listenID == listenID {
 -		err := c.refreshAuthToken(nil)
@@ -222,8 +222,8 @@ index 540b2f0..d9c6b73 100644
  		if err != nil {
  			if isFatalRefreshError(err) {
  				log.Err(err).Msg("Error refreshing auth token")
-@@ -506,7 +509,9 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
- 				sleepSeconds = errorCount * 2
+@@ -514,7 +517,9 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
+ 				return false
  			}
  			log.Err(err).Int("sleep_seconds", sleepSeconds).Msg("Error refreshing auth token, retrying in a while")
 -			time.Sleep(time.Duration(sleepSeconds) * time.Second)
@@ -233,8 +233,8 @@ index 540b2f0..d9c6b73 100644
  			continue
  		}
  		log.Trace().Msg("Starting new long-polling request")
-@@ -541,7 +546,9 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
- 				sleepSeconds = errorCount * 2
+@@ -542,7 +547,9 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
+ 				return false
  			}
  			log.Err(err).Int("sleep_seconds", sleepSeconds).Msg("Error making listen request, retrying in a while")
 -			time.Sleep(time.Duration(sleepSeconds) * time.Second)
@@ -244,7 +244,7 @@ index 540b2f0..d9c6b73 100644
  			continue
  		}
  		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-@@ -574,7 +581,9 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
+@@ -566,7 +573,9 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
  				Int("statusCode", resp.StatusCode).
  				Int("sleep_seconds", sleepSeconds).
  				Msg("Error in long polling, retrying in a while")
@@ -255,7 +255,7 @@ index 540b2f0..d9c6b73 100644
  			continue
  		}
  		if c.listenID != listenID {
-@@ -628,6 +637,7 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background
+@@ -621,6 +630,7 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background
  		return false
  	}
  	var closeIn *time.Timer
@@ -263,7 +263,7 @@ index 540b2f0..d9c6b73 100644
  	receivedEvents := false
  	onRead := func() {
  		if background {
-@@ -646,10 +656,19 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background
+@@ -639,10 +649,19 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background
  	if background {
  		closeIn = time.NewTimer(10 * time.Second)
  		go func() {
@@ -287,7 +287,7 @@ index 540b2f0..d9c6b73 100644
  			}
  		}()
  	} else {
-@@ -666,6 +685,7 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background
+@@ -659,6 +678,7 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background
  			}
  		}()
  	}
@@ -295,7 +295,7 @@ index 540b2f0..d9c6b73 100644
  	var expectEOF bool
  	for {
  		lastReadStart = time.Now()
-@@ -673,13 +693,13 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background
+@@ -666,13 +686,13 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background
  		lastRead = time.Now()
  		if err != nil {
  			var logEvt *zerolog.Event
@@ -312,10 +312,10 @@ index 540b2f0..d9c6b73 100644
  			log.Warn().Msg("Didn't get EOF after stream end marker")
  		}
 diff --git a/pkg/libgm/pair_google.go b/pkg/libgm/pair_google.go
-index 18e55e8..6c4a0c3 100644
+index 5514b19..e138188 100644
 --- a/pkg/libgm/pair_google.go
 +++ b/pkg/libgm/pair_google.go
-@@ -321,6 +321,9 @@ func (c *Client) DoGaiaPairing(ctx context.Context, emojiCallback func(string))
+@@ -334,6 +334,9 @@ func (c *Client) DoGaiaPairing(ctx context.Context, emojiCallback func(string))
  		return err
  	}
  	c.triggerEvent(&events.PairSuccessful{PhoneID: phoneID})

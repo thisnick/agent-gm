@@ -157,7 +157,8 @@ func TestAssertion01_SectionThreeOneSignatures(t *testing.T) {
 		"func (c *Client) GetConversation(ctx context.Context, conversationID string) (*gmproto.Conversation, error) {",
 		"func (c *Client) GetConversationType(ctx context.Context, conversationID string) (*gmproto.GetConversationTypeResponse, error) {",
 		"func (c *Client) FetchMessages(ctx context.Context, conversationID string, count int64, cursor *gmproto.Cursor) (*gmproto.ListMessagesResponse, error) {",
-		"func (c *Client) ListContacts(ctx context.Context) (*gmproto.ListContactsResponse, error) {",
+		// Takes a page token since fd59202; the adapter passes "" (first page).
+		"func (c *Client) ListContacts(ctx context.Context, pageToken string) (*gmproto.ListContactsResponse, error) {",
 		"func (c *Client) ListTopContacts(ctx context.Context) (*gmproto.ListTopContactsResponse, error) {",
 		"func (c *Client) IsBugleDefault(ctx context.Context) (*gmproto.IsBugleDefaultResponse, error) {",
 		"func (c *Client) GetParticipantThumbnail(ctx context.Context, participantIDs ...string) (*gmproto.GetThumbnailResponse, error) {",
@@ -586,7 +587,10 @@ func TestAssertion16_DeviceSelection(t *testing.T) {
 	dir := upstreamDir(t)
 	src := read(t, dir, "pkg", "libgm", "pair_google.go")
 	mustContain(t, src, "return b.LastSeen.Compare(a.LastSeen)", "newest-first sort")
-	mustContain(t, src, "destRegDev := primaryDevices[c.GaiaHackyDeviceSwitcher%len(primaryDevices)]", "device switcher")
+	// Since fd59202 the switcher applies only to a first pairing
+	// (AuthData.DestPhoneID == 0); a re-pair targets the recorded phone ID, or
+	// the newest recently-seen device if that ID is gone.
+	mustContain(t, src, "destRegDev = primaryDevices[c.GaiaHackyDeviceSwitcher%len(primaryDevices)]", "device switcher")
 	mustContain(t, src, "return \"\", nil, ErrNoDevicesFound", "zero devices")
 
 	// ErrHadMultipleDevices appears exactly once outside its declaration, and
@@ -760,15 +764,23 @@ func TestAssertion22_DeviceNameIsBrowserDetailsOS(t *testing.T) {
 		"This is the name that shows up in the paired devices list",
 		"upstream documents BrowserDetails.OS as the paired-devices name")
 
-	// And upstream's own connector sets that exact field to rename itself,
-	// which is the pattern Agent GM follows instead of forking.
+	// And upstream's own connector sets that exact field to rename itself.
+	// Since fd59202 it builds its own BrowserDetails and assigns it to each
+	// Client instead of mutating the global.
 	mustContain(t, read(t, dir, "pkg", "connector", "connector.go"),
-		"util.BrowserDetailsMessage.OS = gc.Config.DeviceMeta.OS",
-		"upstream renames itself by assigning BrowserDetailsMessage.OS")
+		"OS:          gc.Config.DeviceMeta.OS,",
+		"upstream renames itself by setting BrowserDetails.OS")
+
+	// Since fd59202 every Client carries its own BrowserDetails pointer, and
+	// NewClient defaults it to the package-level BrowserDetailsMessage -- the
+	// same pointer, so Agent GM's field mutation still reaches every client.
+	mustContain(t, read(t, dir, "pkg", "libgm", "client.go"),
+		"BrowserDetails: util.BrowserDetailsMessage,",
+		"NewClient defaults Client.BrowserDetails to BrowserDetailsMessage")
 
 	// The gaia pairing request -- the flow Agent GM uses -- carries it. If
 	// this stops being true the override compiles, runs, and does nothing.
 	mustContain(t, read(t, dir, "pkg", "libgm", "pair_google.go"),
-		"BrowserDetails:   util.BrowserDetailsMessage,",
-		"the gaia pairing request carries BrowserDetailsMessage")
+		"BrowserDetails:   c.BrowserDetails,",
+		"the gaia pairing request carries Client.BrowserDetails")
 }
