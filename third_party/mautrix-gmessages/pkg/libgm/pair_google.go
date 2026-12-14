@@ -302,6 +302,7 @@ var (
 	ErrIncorrectEmoji     = errors.New("user chose incorrect emoji on phone")
 	ErrPairingCancelled   = errors.New("user cancelled pairing on phone")
 	ErrPairingTimeout     = errors.New("pairing timed out")
+	ErrPairingSuperseded  = errors.New("pairing was replaced by a newer pairing request")
 	ErrPairingInitTimeout = errors.New("client init timed out")
 	ErrHadMultipleDevices = errors.New("had multiple primary-looking devices")
 	ErrPhoneNotFound      = errors.New("previously paired phone not found for gaia pairing")
@@ -478,6 +479,7 @@ func (c *Client) StartGaiaPairing(ctx, bgCtx context.Context) (string, *PairingS
 			}
 			if newest != nil &&
 				newest.UnknownTS > c.AuthData.DestPhoneID &&
+				(c.AuthData.DestPairedAt.IsZero() || newest.UnknownTS > uint64(c.AuthData.DestPairedAt.UnixMilli())) &&
 				newest.LastSeen.Unix() > 0 &&
 				time.Since(newest.LastSeen) <= GaiaPhoneInactiveAfter {
 				zerolog.Ctx(ctx).Info().
@@ -573,6 +575,9 @@ func (c *Client) FinishGaiaPairing(ctx context.Context, ps *PairingSession) (str
 			gmproto.GaiaPairingErrorCode_REQUEST_NOT_RECEIVED_QUICKLY,
 			gmproto.GaiaPairingErrorCode_VERIFICATION_TIMED_OUT:
 			return "", fmt.Errorf("%w (code: %d/%d)", ErrPairingTimeout, finishResp.GetFinishErrorType(), finishResp.GetFinishErrorCode())
+		case gmproto.GaiaPairingErrorCode_NOT_LATEST_ATTEMPT,
+			gmproto.GaiaPairingErrorCode_NEW_REQUEST_WHILE_WAITING_FOR_VERIFICATION:
+			return "", fmt.Errorf("%w (code: %d/%s)", ErrPairingSuperseded, finishResp.GetFinishErrorType(), finishResp.GetFinishErrorCode().String())
 		case gmproto.GaiaPairingErrorCode_USER_DENIED_VERIFICATION_NOT_ME:
 			return "", fmt.Errorf("%w (user chose 'this is not me' option)", ErrPairingCancelled)
 		default:
@@ -603,6 +608,7 @@ func (c *Client) FinishGaiaPairing(ctx context.Context, ps *PairingSession) (str
 	}
 	c.AuthData.PairingID = ps.UUID
 	c.AuthData.DestPhoneID = ps.DestRegDevice.UnknownTS
+	c.AuthData.DestPairedAt = time.Now()
 	if rawFinishData := finishResp.GetUnknownBytes(); len(rawFinishData) > 0 {
 		finishData, err := decryptGaiaFinishData(c.AuthData.RequestCrypto.AESKey, rawFinishData)
 		if err != nil {

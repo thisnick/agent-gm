@@ -171,7 +171,7 @@ func TestAssertion01_SectionThreeOneSignatures(t *testing.T) {
 		"func (c *Client) GetOrCreateConversation(ctx context.Context, req *gmproto.GetOrCreateConversationRequest) (*gmproto.GetOrCreateConversationResponse, error) {",
 		"func (c *Client) UpdateConversation(ctx context.Context, payload *gmproto.UpdateConversationRequest) (*gmproto.UpdateConversationResponse, error) {",
 		"func (c *Client) DeleteConversation(ctx context.Context, conversationID, phone string) error {",
-		"func (c *Client) GetFullSizeImage(ctx context.Context, messageID, actionMessageID string) (*gmproto.GetFullSizeImageResponse, error) {",
+		"func (c *Client) GetFullSizeImage(ctx context.Context, messageID, actionMessageID string) (*gmproto.Message, error) {",
 	} {
 		mustContain(t, methods, sig, "section 3.1 methods.go")
 	}
@@ -639,7 +639,8 @@ func TestAssertion18_DedupAbandonsBatch(t *testing.T) {
 }
 
 // Assertion 19: events.NewBrowserActive still has no callers outside
-// pkg/libgm/gmtest, so section 3.4 is right not to subscribe to it.
+// pkg/libgm/gmtest (removed upstream in 6a9286e; the exclusion is now a
+// no-op), so section 3.4 is right not to subscribe to it.
 func TestAssertion19_BrowserActiveHasNoEmitters(t *testing.T) {
 	dir := upstreamDir(t)
 	hits := grepTree(t, dir, regexp.MustCompile(`NewBrowserActive\(`), "pkg/libgm/events/useralerts.go", "pkg/libgm/gmtest")
