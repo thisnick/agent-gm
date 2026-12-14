@@ -338,7 +338,7 @@ payloads (`pair.go:93,115`), never as a runtime network value.
 | Symbol | Signature | Returns / meaning |
 |---|---|---|
 | `(*Client).DoGaiaPairing` | `(ctx, emojiCallback func(string)) error` | Google-account flow, start to finish: `StartGaiaPairing`, hand the emoji to the callback, `FinishGaiaPairing`, emit `events.PairSuccessful`, reconnect in a goroutine. **This is the call Agent GM uses for the Google-account flow.** |
-| `(*Client).StartGaiaPairing` | `(ctx) (string, *PairingSession, error)` | requires cookies (`ErrNoCookies` otherwise); signs in, enumerates the account's devices, **selects one by last-seen and `GaiaHackyDeviceSwitcher` — it does not error on several (§3.2)** — and returns the emoji to display. Since `fd59202` (upstream #182), when `AuthData.DestPhoneID` is already set the switcher is ignored: it targets the device with that ID, or failing that the newest device with a larger ID seen in the last 48 hours, else `ErrPhoneNotFound`. Device enumeration also changed: Android devices from the sign-in response's third item list come first, then the old `UnknownInt4 == 1` list. `pair_google.go:321-414`. |
+| `(*Client).StartGaiaPairing` | `(ctx) (string, *PairingSession, error)` | requires cookies (`ErrNoCookies` otherwise); signs in, enumerates the account's devices, **selects one by last-seen and `GaiaHackyDeviceSwitcher` — it does not error on several (§3.2)** — and returns the emoji to display. Since `fd59202` (upstream #182), when `AuthData.DestPhoneID` is already set the switcher is ignored: it targets the device with that ID, or failing that the newest device with a larger ID seen in the last 48 hours, else `ErrPhoneNotFound`. Since `fa8b5af` (upstream #187) that fallback also requires the newer device's ID to exceed `AuthData.DestPairedAt` (a new field `FinishGaiaPairing` sets to the pairing time) when it is set; sessions saved before the bump have it zero and keep the old rule. Device enumeration also changed: Android devices from the sign-in response's third item list come first, then the old `UnknownInt4 == 1` list. `pair_google.go:321-414`. |
 | `(*Client).FinishGaiaPairing` | `(ctx, *PairingSession) (string, error)` | completes UKEY2, derives the request-crypto keys, sets `AuthData.PairingID`, returns `"<mobile sourceID>/<destRegDevice int>"` as the phone ID. Since `fd59202` (upstream #182) it first tries to decrypt the finish response's device data and, when that yields a device ID, returns `"<mobile sourceID>/<device ID>"` instead (the old form is kept on `PairingSession.LegacyPhoneID`). The phone ID is opaque to Agent GM and not an account key (§3.2 D28). |
 | `(*Client).PairCallback` | — | **not called.** Listed only because leaving it nil is load-bearing: see the prose below |
 | `(*Client).GaiaHackyDeviceSwitcher` | `int` field (`client.go:143`) | selects among several primary-looking devices as `primaryDevices[switcher % len]` after a newest-first sort (`pair_google.go:364`). Agent GM exposes it as `agm pair --device-index N` and as `device_index` on `POST /v1/pairing/start`. |
@@ -492,7 +492,7 @@ Google-account pairing errors, all from `pair_google.go`, all mapped in §3.5:
 | `(*Client).UploadMedia` | `(ctx context.Context, data []byte, fileName, mime string) (*gmproto.MediaContent, error)` | the whole upload: generates a random 32-byte key, AES-GCM-encrypts the bytes, `StartUploadMedia` (resumable session against `util.UploadMediaURL`), `FinalizeUploadMedia`, and returns `MediaContent{Format, MediaID, MediaName, Size, DecryptionKey, MimeType}`. **`Size` is the plaintext size.** Takes a `context.Context` since `6026696`; cancelling it aborts the HTTP requests. |
 | `(*Client).DownloadMedia` | `(ctx context.Context, mediaID string, key []byte) (io.ReadCloser, error)` | GETs `util.UploadMediaURL` with a base64 `DownloadAttachmentRequest` header and returns a streaming AES-GCM decryptor over the response body (`crypto.AESGCMDecryptStream`, since `d7b1aaf`); the caller reads it to the end and closes it. Also takes a `context.Context` since `6026696`. `internal/gm` drains it with `io.ReadAll`, so `Backend.Download` still hands back `[]byte`. |
 | `(*Client).DownloadAvatar` | `(ctx, url string) ([]byte, error)` | plain HTTPS GET with relay headers, for `Conversation.GroupAvatarURL`. Capped at 5 MiB by `http.MaxBytesReader` since `d7b1aaf`. |
-| `(*Client).GetFullSizeImage` | `(ctx, messageID, actionMessageID string) (*gmproto.GetFullSizeImageResponse, error)` | asks the phone to promote a thumbnail to full size. Agent GM calls it when a media part has a `ThumbnailMediaID` but an empty `MediaID`. |
+| `(*Client).GetFullSizeImage` | `(ctx, messageID, actionMessageID string) (*gmproto.Message, error)` | asks the phone to promote a thumbnail to full size. Agent GM calls it when a media part has a `ThumbnailMediaID` but an empty `MediaID`, and discards the result. Since `fa8b5af` (upstream #119) it returns the response's `Message` instead of the empty `GetFullSizeImageResponse`. |
 | `libgm.MimeToMediaType` | `map[string]MediaType` | the mime → `gmproto.MediaFormats` table. Agent GM uses it to reject unsupported types **before** upload with `media_unsupported_type` (§7.6). Upstream falls back to the type prefix (`image/`, `video/`, …) when the exact mime is absent; Agent GM does the same. |
 
 Since `6026696` `UploadMedia` and `DownloadMedia` take a context, so `internal/gm`
@@ -836,7 +836,7 @@ knowing this is not a single fixed threshold.
 | `*events.AccountChange{*gmproto.AccountChangeOrSomethingEvent, IsFake bool}` | the phone's active Google account changed. `IsFake=true` means it was synthesised at startup from `EncryptedData2` (`event_handler.go:105-118`), not a real change. A real change to a different Google account sets this account `account_changed` and blocks its writes; §15.4 says what to do |
 
 `*events.BrowserActive` is **defined but never emitted** at this pin
-(`NewBrowserActive` has zero callers outside `pkg/libgm/gmtest/main.go:131`).
+(`NewBrowserActive` has zero callers; `pkg/libgm/gmtest`, its only former caller, was removed upstream in `6a9286e`).
 Agent GM must not subscribe to it. Browser activity arrives as a
 `UserAlertEvent`, below.
 
@@ -910,22 +910,27 @@ rarer — the server holds **no accounts at all** — and **no library error map
 to it**. An implementer building the error mapper from this table must not
 collapse the two; §16 Slice 2 test 31 asserts the difference.
 
-`events.RequestError.Is` compares `Type` and `Message` only, not the error
-class (`events/ready.go:69-77`), so `errors.Is` against the three sentinel
-values is reliable and is what Agent GM uses.
+`events.RequestError.Is` compares `Type` and `Message` when the target has no
+tachyon error code, which is true of all three sentinels above
+(`events/ready.go:83-93`), so `errors.Is` against them is reliable and is what
+Agent GM uses. Since `fa8b5af` (upstream #195) a target that carries a tachyon
+code (only `events.ErrAttestationRequired`, Google's pairing error 49) is
+matched on `Type` and that code instead. That error has the same type and
+message as `ErrCallerNoPermission`, so Agent GM still classifies it as
+`google_permission_denied`, exactly as before the bump.
 
 ### 3.6 The pin, and the policy for changing it
 
 ```
 module:  go.mau.fi/mautrix-gmessages
-commit:  fd59202
-subject: connector: keep browser details per connector instead of mutating the global (#171)
+commit:  fa8b5af
+subject: login,libgm: report Google's pairing error 49 as its own error (#195)
 ConfigVersion (util.ConfigMessage): Year=2026 Month=9 Day=2 V1=4 V2=6
                                     (util/config.go:7-13, unchanged by this bump)
 go directive: 1.26.0 (toolchain go1.27.4)
 ```
 
-`go.mod` pins by pseudo-version resolving to `fd59202`. A checkout of the
+`go.mod` pins by pseudo-version resolving to `fa8b5af`. A checkout of the
 upstream tree at that commit lives at `/home/nick/code/mautrix-gmessages` on
 the owner's machine and is **not** committed here; CI re-clones it for the
 fixture-validation job (§13.4).
@@ -4589,11 +4594,11 @@ owner's confirmation before it runs.
 
 ### 13.4 Fixtures validated against the pinned source
 
-Fixtures live in `testdata/libgm/fd59202/`, named for the pinned commit, and
+Fixtures live in `testdata/libgm/fa8b5af/`, named for the pinned commit, and
 are **source-derived, not live captures** — every identifier is a fixture
 label or a `555` number, and every key is a nonfunctional placeholder.
 
-A CI job, `fixture-validation`, clones mautrix-gmessages at `fd59202` and
+A CI job, `fixture-validation`, clones mautrix-gmessages at `fa8b5af` and
 asserts, against that tree and not against Agent GM's own code (twenty-one
 assertions):
 
@@ -4631,7 +4636,7 @@ assertions):
 17. The listen loop still makes **401 and 403** fatal.
 18. `deduplicateUpdate`'s callers still `return` out of the batch loop on a
     hit — the loss behaviour §5.4's sweep exists for.
-19. `events.NewBrowserActive` still has no callers outside `pkg/libgm/gmtest`,
+19. `events.NewBrowserActive` still has no callers (`pkg/libgm/gmtest` was removed upstream),
     so §3.4 is right not to subscribe to it.
 20. `connector/login.go` still re-authenticates an existing pairing from fresh
     cookies, gated on a non-nil tachyon token and a non-nil `PairingID`.
@@ -4722,7 +4727,7 @@ twice):
 | Job | What |
 |---|---|
 | `check` | `devbox run check` — build, vet, `golangci-lint run`, `go test -race` |
-| `pin-consistency` | `go.mod`, `internal/gm/pin.go` and §3.6 all name `fd59202` |
+| `pin-consistency` | `go.mod`, `internal/gm/pin.go` and §3.6 all name `fa8b5af` |
 | `fixture-validation` | §13.4, against a fresh clone of the pinned upstream tree |
 | `conformance` | `devbox run conformance` against the baseline (§8.4) |
 | `lint-names` | the name lint of §13.5 |

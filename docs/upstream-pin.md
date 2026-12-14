@@ -9,7 +9,7 @@ page is the record they write to.
 
 | Dependency | Pinned | Why this one | Bumped on |
 |---|---|---|---|
-| `go.mau.fi/mautrix-gmessages` (`pkg/libgm`) | `fd59202d5b5cfbd6e6433cabe85fbf775edaf340` (`fd59202`), `ConfigVersion` 2026.9.2 (unchanged) | The Google Messages client library. Its `ConfigVersion` must be current enough for Google to accept conversation creation | `5dee805` → `fd59202`, automated gate only — **live gate outstanding**; see Bumps below |
+| `go.mau.fi/mautrix-gmessages` (`pkg/libgm`) | `fa8b5afa597206033e41be01c5643f25f0163cd6` (`fa8b5af`), `ConfigVersion` 2026.9.2 (unchanged) | The Google Messages client library. Its `ConfigVersion` must be current enough for Google to accept conversation creation | `fd59202` → `fa8b5af`, automated gate only — **live gate outstanding**; see Bumps below |
 | `github.com/modelcontextprotocol/go-sdk` | `v1.7.0` | The MCP protocol layer. It decides the JSON-RPC framing, the `WWW-Authenticate` challenge on `/mcp` and the RFC 9728 handler | initial pin, `v1.0.0` |
 | Node | `22` (`devbox.json`, and `actions/setup-node` in `release.yml`) | Runs the `@agent-gm/cli` postinstall shim and packs the npm tarball | initial pin, `v1.0.0` |
 | npm | `>= 11.5.1`, installed into a scratch prefix by `release.yml` and passed to `scripts/release.sh` as `AGENT_GM_NPM` | Trusted publishing (OIDC) is not implemented before 11.5.1: an older npm publishes unauthenticated and the registry answers `404`. Node 22 ships npm 10 | `v1.0.1` |
@@ -65,6 +65,103 @@ without cloning anything:
 A bump with no entry here is a bump nobody can review later.
 
 ## Bumps
+
+## `libgm` fd59202 → fa8b5af (unreleased, live gate outstanding)
+
+Twelve upstream commits, 2026-12-07 to 2026-12-13 (pseudo-version
+`v0.2611.1-0.20261212231658-fa8b5afa5972`). Five touch only
+`pkg/connector` and are not vendored: `2d85d27` (connector capability flags),
+`b5d7fea` (skip stale forward backfill), `d32944e` (batched avatar fetch),
+`721041a` (re-ID moved DMs), and the connector halves of the commits below.
+Eight touch the vendored tree:
+
+- `c1e8f69` (#119, direct media): `client.proto`, `methods.go`.
+  `GetFullSizeImageResponse` gains `message = 1`. **Breaking:**
+  `GetFullSizeImage` now returns `(*gmproto.Message, error)` instead of
+  `(*gmproto.GetFullSizeImageResponse, error)`. The adapter
+  (`rawRequestFullSizeImage`) discards the result, so it compiles unchanged.
+  Assertion 1 and the spec §3.1 row were updated.
+- `2ab2378` (#193): `session_handler.go`. New
+  `ErrResponseWasAccountChange`: `typedResponse` returns it when the phone's
+  reply carries only `EncryptedData2` (an account change) instead of a
+  response. Agent GM does not map it, so it reaches callers as an
+  unclassified error. Upstream's connector reports it as "phone rejected the
+  request, re-link".
+- `452e224` (#187): `client.go`, `pair_google.go`. New
+  `AuthData.DestPairedAt time.Time` (`json:"dest_paired_at,omitzero"`), set
+  by `FinishGaiaPairing` and copied by `CopyForRepair`. `StartGaiaPairing`'s
+  fallback to a newer recently seen phone now also requires that phone's ID
+  to be newer than `DestPairedAt` when it is set. Agent GM stores `AuthData`
+  as JSON, so new pairings persist the field. Sessions saved before the bump
+  have it zero and keep the previous rule. An older binary ignores the field.
+- `7a30191` (#169): `longpoll.go`. `requestUpdatesAfterGap` now fires
+  `events.NoDataReceived` synchronously and sends its `GET_UPDATES` from its
+  own goroutine; its four callers no longer wrap it in `go`. Agent GM's event
+  handler is non-blocking (`emit`), so the synchronous event is safe.
+- `6cf063c` (#162): `conversations.proto`. `Conversation.unknownTimestamp`
+  (field 28) is renamed `markedUnreadTimestamp`. Agent GM does not read it.
+  Nested `go.mod` dependency bumps (below).
+- `1b5df46` (#194): `pair_google.go`. New `ErrPairingSuperseded`, returned by
+  `FinishGaiaPairing` for `NOT_LATEST_ATTEMPT` and
+  `NEW_REQUEST_WHILE_WAITING_FOR_VERIFICATION`. Before the bump these fell
+  into the generic finish-error branch. Agent GM's `translateError` does not
+  map it, so it still surfaces as an unclassified pairing error. Upstream's
+  connector reports it as a cancelled login.
+- `6a9286e`: removes `pkg/libgm/gmtest`. Assertion 19 excluded that
+  directory; the exclusion is now a no-op and its comment says so.
+- `fa8b5af` (#195): `events/ready.go`, `authentication.proto`, `http.go`.
+  `ErrorResponse.ErrorClass` gains `TachyonError{code}`. New
+  `events.ErrAttestationRequired` (type 7, tachyon code 49). `RequestError.Is`
+  now matches a target that carries a tachyon code on type and code instead
+  of type and message. A target without one, as all three sentinels Agent GM
+  checks are, still matches on type and message. `typedHTTPResponse` falls
+  back to a new `BasicErrorResponse` (type, message) when the full
+  `ErrorResponse` does not decode. Error 49 has the same type and message as
+  `ErrCallerNoPermission`, so Agent GM still classifies it as
+  `google_permission_denied`, as before.
+
+- **`ConfigVersion`**: 2026.9.2 → 2026.9.2 (unchanged).
+- **Symbols in spec §3.1 that changed**: `GetFullSizeImage` return type
+  (spec row updated); `StartGaiaPairing` fallback rule (spec row updated).
+  `RequestError.Is` semantics (spec §3.5 note updated). Added:
+  `AuthData.DestPairedAt`, `ErrPairingSuperseded`,
+  `ErrResponseWasAccountChange`, `events.ErrAttestationRequired`,
+  `gmproto.BasicErrorResponse`, `ErrorResponse_TachyonError`. Removed:
+  `pkg/libgm/gmtest`.
+- **Delivery-state and event vocabulary**: no change to message statuses,
+  event types or `ActionType`s. One proto field renamed
+  (`markedUnreadTimestamp`, same number).
+- **Wire behaviour that changed**: superseded gaia pairings and account-change
+  replies now produce distinct errors; HTTP error bodies that only decode as
+  `BasicErrorResponse` now become `RequestError`s instead of bare
+  `HTTPError`s. No request changes.
+- **`go.mod` in the nested module**: `go.mau.fi/util` →
+  `v0.11.2-0.20261208185107-21e4fb43c84a`, `golang.org/x/crypto` v0.59.0 →
+  v0.60.0, `golang.org/x/exp` → `v0.0.0-20261204235906-32bfc6760be1`,
+  `golang.org/x/net` v0.62.0 → v0.63.0, `maunium.net/go/mautrix` →
+  `v0.33.1-0.20261209132959-7e9dc9d610ce`, `golang.org/x/sync` becomes
+  direct, plus indirect `goid`/`tidwall` bumps. The root `go mod tidy`
+  raised `go.mau.fi/util`, `x/crypto`, `x/exp` and `x/net` to match.
+- **Interaction with the maintained patch**: nothing retired, nothing added,
+  no hand-merge. It applied cleanly with offsets only (`longpoll.go` +2,
+  `session_handler.go` +5, `pair_google.go` +1). The patch was regenerated
+  (index and hunk-header lines only), and new-base reconstruction matches the
+  vendored tree exactly, including `go.mod`, `go.sum`, both licenses and the
+  `build.sh` mode.
+- **Race suppressions**: `requestUpdatesAfterGap`'s goroutine reads
+  `sessionHandler.sessionID` as the old caller-side goroutine did. Unchanged.
+- **Follow-ups (not in this bump)**: map `ErrPairingSuperseded` (to
+  `pairing_cancelled`, as upstream does), `ErrResponseWasAccountChange` and
+  `events.ErrAttestationRequired` to their own codes; use
+  `GetFullSizeImage`'s returned message instead of waiting for the update.
+  Earlier follow-ups from the `fd59202` entry still stand.
+- **Gate**: automated only. Passed: `pin-consistency`, `go build`, `go vet`,
+  root `go test ./...` (all packages, including `internal/mcp`), the nested
+  `pkg/libgm` tests under `-race`, and `fixture-validation` against a
+  `fa8b5af` checkout (after updating assertion 1 for `GetFullSizeImage`).
+  `golangci-lint`, `conformance` and the live gate were not run here.
+  **Live gate**: **not recorded**. Spec §3.6(d) requires the maintainer to
+  pair, list, send one text and receive a reply by hand.
 
 ## `libgm` 5dee805 → fd59202 (unreleased, live gate outstanding)
 

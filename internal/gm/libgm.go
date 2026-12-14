@@ -991,9 +991,10 @@ func translateError(err error) error {
 		return fmt.Errorf("%w: %w", ErrPairingInitTimeout, err)
 	}
 
-	// events.RequestError.Is compares Type and Message only, so errors.Is
-	// against the three sentinels above is reliable and is checked first
-	// (spec section 3.5).
+	// events.RequestError.Is compares Type and Message when the target has
+	// no tachyon error code, as none of the three sentinels above do, so
+	// errors.Is against them is reliable and is checked first (spec section
+	// 3.5).
 	var re events.RequestError
 	if errors.As(err, &re) {
 		return RequestError{Type: re.Data.GetType(), Message: re.Data.GetMessage()}
