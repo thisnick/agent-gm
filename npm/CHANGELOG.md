@@ -1,5 +1,15 @@
 # @agent-gm/cli
 
+## 1.4.7
+
+### Patch Changes
+
+- 05bba01: Bump the pinned mautrix-gmessages (libgm) dependency from fa8b5af to 203ca86. Upstream removed `DoGaiaPairing`, so Agent GM now drives `StartGaiaPairing` and `FinishGaiaPairing` itself. It keeps the same order (emoji, success event, then reconnect) and still skips the reconnect in push mode. That push-mode opt-out moved out of the maintained libgm patch and into Agent GM. Agent GM passes no BotGuard attestation token. If Google demands one, pairing fails as `google_permission_denied`, as it did before the bump. Upstream also serializes `GET_UPDATES` calls, makes the RPC session ID atomic (which removes a data race), returns the decrypted size from `DownloadMedia` (Agent GM ignores it), and no longer logs raw response bodies on successful requests. ConfigVersion is unchanged. The live gate of spec §3.6(d) has not yet been run.
+- 0c74b1e: Bump the pinned mautrix-gmessages (libgm) dependency from fd59202 to fa8b5af, carrying the maintained background-session patch forward unchanged (it applied cleanly). `GetFullSizeImage` now returns the phone's message; Agent GM still ignores the result. New pairings record when they were made (`dest_paired_at` in the saved session), and a re-pair only falls back to a newer phone registered after that time. Sessions saved before the bump keep the previous behaviour. Upstream now reports superseded pairing attempts, account-change replies and Google's pairing error 49 as distinct errors. Agent GM does not map them yet, and error 49 is still classified as `google_permission_denied`. ConfigVersion is unchanged. The live gate of spec §3.6(d) has not yet been run.
+- 47ee58d: Bump the pinned mautrix-gmessages (libgm) dependency from 5dee805 to fd59202, carrying the maintained background-session patch forward. One `doLongPoll` hunk was merged by hand because upstream reworked its retry bookkeeping. The first listen failure in a row now retries after 2 seconds without reporting a temporary listen error. In background sessions the second failure in a row ends the poll. Re-pairing an account that already has a recorded phone ID now targets that phone, or a newer recently seen one, instead of using `--device-index`. A new pairing may record a phone ID made from the phone's device ID instead of the old numeric form. `ListContacts` now takes a page token; Agent GM passes an empty one and still reads the first page only. Upstream also adds RCS-group membership methods, stickers, and a per-client `BrowserDetails` field. Agent GM uses none of them, and its "Agent GM" device name still reaches the phone. ConfigVersion is unchanged. The live gate of spec §3.6(d) has not yet been run.
+
+  Also fixes `/mcp` refusing every bearer token in tests once the wall clock passed the fixture authorization's 90-day deadline. The MCP SDK checks `TokenInfo.Expiration` against `time.Now()`, so Agent GM now gives it the remaining lifetime measured on the injected clock. Under the real clock this is unchanged.
+
 ## 1.4.6
 
 ### Patch Changes
