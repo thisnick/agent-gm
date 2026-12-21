@@ -1,17 +1,15 @@
 diff --git a/pkg/libgm/background_session.go b/pkg/libgm/background_session.go
 new file mode 100644
-index 0000000..0d547cd
+index 0000000..76e3938
 --- /dev/null
 +++ b/pkg/libgm/background_session.go
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,61 @@
 +package libgm
 +
 +import (
 +	"context"
 +	"errors"
 +	"time"
-+
-+	"github.com/google/uuid"
 +)
 +
 +// RunBackground serves one push or RPC batch without claiming an active
@@ -22,8 +20,8 @@ index 0000000..0d547cd
 +	if err := c.checkLoggedIn(); err != nil {
 +		return err
 +	}
-+	if c.sessionHandler.sessionID == "" {
-+		c.sessionHandler.sessionID = uuid.NewString()
++	if c.CurrentSessionID() == "" {
++		c.sessionHandler.ResetSessionID()
 +	}
 +	c.backgroundBusy.Store(true)
 +	defer c.backgroundBusy.Store(false)
@@ -147,25 +145,18 @@ index 0000000..b9f0dc2
 +	}
 +}
 diff --git a/pkg/libgm/client.go b/pkg/libgm/client.go
-index 7ae04ca..49696d3 100644
+index 5081071..4df368a 100644
 --- a/pkg/libgm/client.go
 +++ b/pkg/libgm/client.go
-@@ -148,9 +148,11 @@ const DefaultBugleDefaultCheckInterval = 2*time.Hour + 55*time.Minute
+@@ -150,6 +150,7 @@ const DefaultBugleDefaultCheckInterval = 2*time.Hour + 55*time.Minute
  const minBugleDefaultCheckInterval = 1 * time.Hour
  
  type Client struct {
--	Logger         zerolog.Logger
--	evHandler      EventHandler
--	sessionHandler *SessionHandler
-+	DisablePostPairConnect bool
-+	backgroundBusy         atomic.Bool
-+	Logger                 zerolog.Logger
-+	evHandler              EventHandler
-+	sessionHandler         *SessionHandler
- 
- 	longPollingConn atomic.Pointer[io.ReadCloser]
- 	listenID        int
-@@ -502,7 +504,7 @@ type PushKeys struct {
++	backgroundBusy atomic.Bool
+ 	Logger         zerolog.Logger
+ 	evHandler      EventHandler
+ 	sessionHandler *SessionHandler
+@@ -506,7 +507,7 @@ type PushKeys struct {
  
  func (c *Client) RegisterPush(ctx context.Context, keys *PushKeys) error {
  	if c.PushKeys == nil || c.PushKeys.URL != keys.URL {
@@ -174,7 +165,7 @@ index 7ae04ca..49696d3 100644
  		if err != nil {
  			return fmt.Errorf("failed to refresh auth token: %w", err)
  		}
-@@ -534,6 +536,10 @@ func isFatalRefreshError(err error) bool {
+@@ -538,6 +539,10 @@ func isFatalRefreshError(err error) bool {
  }
  
  func (c *Client) refreshAuthToken(pushKeyOverride *PushKeys) error {
@@ -185,7 +176,7 @@ index 7ae04ca..49696d3 100644
  	if c.AuthData.Browser == nil || (time.Until(c.AuthData.TachyonExpiry) > RefreshTachyonBuffer && pushKeyOverride == nil) {
  		return nil
  	}
-@@ -591,7 +597,7 @@ func (c *Client) refreshAuthToken(pushKeyOverride *PushKeys) error {
+@@ -595,7 +600,7 @@ func (c *Client) refreshAuthToken(pushKeyOverride *PushKeys) error {
  	}
  
  	resp, err := typedHTTPResponse[*gmproto.RegisterRefreshResponse](
@@ -198,10 +189,10 @@ diff --git a/pkg/libgm/gmproto/build.sh b/pkg/libgm/gmproto/build.sh
 old mode 100755
 new mode 100644
 diff --git a/pkg/libgm/longpoll.go b/pkg/libgm/longpoll.go
-index 2257ae6..330a158 100644
+index 4bf0268..62d4269 100644
 --- a/pkg/libgm/longpoll.go
 +++ b/pkg/libgm/longpoll.go
-@@ -470,7 +470,7 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
+@@ -466,7 +466,7 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
  	ctx = log.WithContext(ctx)
  	log.Debug().Str("listen_uuid", listenReqID).Msg("Long polling starting")
  
@@ -210,7 +201,7 @@ index 2257ae6..330a158 100644
  		stopDittoPinger := make(chan struct{})
  		defer close(stopDittoPinger)
  		go (&dittoPinger{
-@@ -502,7 +502,10 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
+@@ -498,7 +498,10 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
  	}
  	var disconnectedAt time.Time
  	for c.listenID == listenID {
@@ -222,7 +213,7 @@ index 2257ae6..330a158 100644
  		if err != nil {
  			if isFatalRefreshError(err) {
  				log.Err(err).Msg("Error refreshing auth token")
-@@ -516,7 +519,9 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
+@@ -512,7 +515,9 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
  				return false
  			}
  			log.Err(err).Int("sleep_seconds", sleepSeconds).Msg("Error refreshing auth token, retrying in a while")
@@ -233,7 +224,7 @@ index 2257ae6..330a158 100644
  			continue
  		}
  		log.Trace().Msg("Starting new long-polling request")
-@@ -544,7 +549,9 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
+@@ -540,7 +545,9 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
  				return false
  			}
  			log.Err(err).Int("sleep_seconds", sleepSeconds).Msg("Error making listen request, retrying in a while")
@@ -244,7 +235,7 @@ index 2257ae6..330a158 100644
  			continue
  		}
  		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-@@ -568,7 +575,9 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
+@@ -564,7 +571,9 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
  				Int("statusCode", resp.StatusCode).
  				Int("sleep_seconds", sleepSeconds).
  				Msg("Error in long polling, retrying in a while")
@@ -255,7 +246,7 @@ index 2257ae6..330a158 100644
  			continue
  		}
  		if c.listenID != listenID {
-@@ -623,6 +632,7 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background
+@@ -620,6 +629,7 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background
  		return false
  	}
  	var closeIn *time.Timer
@@ -263,7 +254,7 @@ index 2257ae6..330a158 100644
  	receivedEvents := false
  	onRead := func() {
  		if background {
-@@ -641,10 +651,19 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background
+@@ -638,10 +648,19 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background
  	if background {
  		closeIn = time.NewTimer(10 * time.Second)
  		go func() {
@@ -287,7 +278,7 @@ index 2257ae6..330a158 100644
  			}
  		}()
  	} else {
-@@ -661,6 +680,7 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background
+@@ -658,6 +677,7 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background
  			}
  		}()
  	}
@@ -295,7 +286,7 @@ index 2257ae6..330a158 100644
  	var expectEOF bool
  	for {
  		lastReadStart = time.Now()
-@@ -668,13 +688,13 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background
+@@ -665,13 +685,13 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background
  		lastRead = time.Now()
  		if err != nil {
  			var logEvt *zerolog.Event
@@ -311,25 +302,11 @@ index 2257ae6..330a158 100644
  		} else if expectEOF {
  			log.Warn().Msg("Didn't get EOF after stream end marker")
  		}
-diff --git a/pkg/libgm/pair_google.go b/pkg/libgm/pair_google.go
-index 3097692..747733e 100644
---- a/pkg/libgm/pair_google.go
-+++ b/pkg/libgm/pair_google.go
-@@ -335,6 +335,9 @@ func (c *Client) DoGaiaPairing(ctx context.Context, emojiCallback func(string))
- 		return err
- 	}
- 	c.triggerEvent(&events.PairSuccessful{PhoneID: phoneID})
-+	if c.DisablePostPairConnect {
-+		return nil
-+	}
- 
- 	go func() {
- 		err := c.Reconnect(context.TODO())
 diff --git a/pkg/libgm/session_handler.go b/pkg/libgm/session_handler.go
-index 1b3fabf..ef55025 100644
+index fb144c6..158b494 100644
 --- a/pkg/libgm/session_handler.go
 +++ b/pkg/libgm/session_handler.go
-@@ -411,15 +411,19 @@ func (s *SessionHandler) stopAckInterval() {
+@@ -417,15 +417,19 @@ func (s *SessionHandler) stopAckInterval() {
  }
  
  func (s *SessionHandler) sendAckRequest() {
@@ -351,7 +328,7 @@ index 1b3fabf..ef55025 100644
  	}
  	ackMessages := make([]*gmproto.AckMessageRequest_Message, len(dataToAck))
  	for i, reqID := range dataToAck {
-@@ -458,4 +462,5 @@ func (s *SessionHandler) sendAckRequest() {
+@@ -464,4 +468,5 @@ func (s *SessionHandler) sendAckRequest() {
  	} else {
  		s.client.Logger.Trace().Strs("message_ids", dataToAck).Msg("Sent acks")
  	}

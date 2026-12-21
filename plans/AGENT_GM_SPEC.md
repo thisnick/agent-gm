@@ -337,8 +337,8 @@ payloads (`pair.go:93,115`), never as a runtime network value.
 
 | Symbol | Signature | Returns / meaning |
 |---|---|---|
-| `(*Client).DoGaiaPairing` | `(ctx, emojiCallback func(string)) error` | Google-account flow, start to finish: `StartGaiaPairing`, hand the emoji to the callback, `FinishGaiaPairing`, emit `events.PairSuccessful`, reconnect in a goroutine. **This is the call Agent GM uses for the Google-account flow.** |
-| `(*Client).StartGaiaPairing` | `(ctx) (string, *PairingSession, error)` | requires cookies (`ErrNoCookies` otherwise); signs in, enumerates the account's devices, **selects one by last-seen and `GaiaHackyDeviceSwitcher` — it does not error on several (§3.2)** — and returns the emoji to display. Since `fd59202` (upstream #182), when `AuthData.DestPhoneID` is already set the switcher is ignored: it targets the device with that ID, or failing that the newest device with a larger ID seen in the last 48 hours, else `ErrPhoneNotFound`. Since `fa8b5af` (upstream #187) that fallback also requires the newer device's ID to exceed `AuthData.DestPairedAt` (a new field `FinishGaiaPairing` sets to the pairing time) when it is set; sessions saved before the bump have it zero and keep the old rule. Device enumeration also changed: Android devices from the sign-in response's third item list come first, then the old `UnknownInt4 == 1` list. `pair_google.go:321-414`. |
+| `(*Client).DoGaiaPairing` | — | **removed upstream in `9ebaced` (upstream #198).** Through `fa8b5af` it was the call Agent GM used: `StartGaiaPairing`, hand the emoji to the callback, `FinishGaiaPairing`, emit `events.PairSuccessful`, reconnect in a goroutine. Since `203ca86` `internal/gm`'s `StartGooglePairing` does those five steps itself (below). |
+| `(*Client).StartGaiaPairing` | `(ctx, bgCtx context.Context, token *BotGuardToken) (string, *PairingSession, error)` | requires cookies (`ErrNoCookies` otherwise); signs in, enumerates the account's devices, **selects one by last-seen and `GaiaHackyDeviceSwitcher` — it does not error on several (§3.2)** — and returns the emoji to display. Since `fd59202` (upstream #182), when `AuthData.DestPhoneID` is already set the switcher is ignored: it targets the device with that ID, or failing that the newest device with a larger ID seen in the last 48 hours, else `ErrPhoneNotFound`. Since `203ca86` (upstream #198) it takes a third argument, an optional BotGuard attestation token minted by a webview running `libgm.BotGuardExtractJS`; Agent GM has no webview and passes `nil`, so if Google demands attestation it fails with `events.ErrAttestationRequired` (§3.5). Since `fa8b5af` (upstream #187) that fallback also requires the newer device's ID to exceed `AuthData.DestPairedAt` (a new field `FinishGaiaPairing` sets to the pairing time) when it is set; sessions saved before the bump have it zero and keep the old rule. Device enumeration also changed: Android devices from the sign-in response's third item list come first, then the old `UnknownInt4 == 1` list. `pair_google.go:321-414`. |
 | `(*Client).FinishGaiaPairing` | `(ctx, *PairingSession) (string, error)` | completes UKEY2, derives the request-crypto keys, sets `AuthData.PairingID`, returns `"<mobile sourceID>/<destRegDevice int>"` as the phone ID. Since `fd59202` (upstream #182) it first tries to decrypt the finish response's device data and, when that yields a device ID, returns `"<mobile sourceID>/<device ID>"` instead (the old form is kept on `PairingSession.LegacyPhoneID`). The phone ID is opaque to Agent GM and not an account key (§3.2 D28). |
 | `(*Client).PairCallback` | — | **not called.** Listed only because leaving it nil is load-bearing: see the prose below |
 | `(*Client).GaiaHackyDeviceSwitcher` | `int` field (`client.go:143`) | selects among several primary-looking devices as `primaryDevices[switcher % len]` after a newest-first sort (`pair_google.go:364`). Agent GM exposes it as `agm pair --device-index N` and as `device_index` on `POST /v1/pairing/start`. |
@@ -387,8 +387,8 @@ push rollout's no-periodic-sweep and database-only-read rules below.
 contract: `PairCallback`, `SetProxy`, `ConnectBackground`, `SetPingInterval`
 and `SetDataReceiveCheckInterval`. `PairCallback` in particular fires only from
 `completePairing`, reached only via `handlePairingEvent` on a
-`BugleRoute_PairEvent` — the withdrawn QR flow (D19). The gaia path emits
-`PairSuccessful` directly from `DoGaiaPairing` (`pair_google.go:310`), so it is
+`BugleRoute_PairEvent` — the withdrawn QR flow (D19). On the gaia path
+Agent GM emits `PairSuccessful` itself after `FinishGaiaPairing` returns, so it is
 unreachable here and Agent GM never sets it.
 
 **`Unpair`, `UnpairGaia` and `UnpairBugle` are out of contract.** Agent GM has
@@ -399,11 +399,17 @@ the Google Messages app on the phone, which is the only place the owner can see
 the full device list anyway. `RevokePairData` arriving *from* the phone is
 handled (§3.4); Agent GM never sends the corresponding request.
 
-Upstream behaviours Agent GM depends on and must not re-implement:
+Upstream behaviour Agent GM now re-implements, because upstream removed it:
 
-- In active mode, `DoGaiaPairing` reconnects in its own goroutine on success
-  (`pair_google.go:311-318`). Agent GM does not reconnect on its own after
-  `PairSuccessful`.
+- Through `fa8b5af`, `DoGaiaPairing` reconnected in its own goroutine on
+  success. Upstream deleted it in `9ebaced`, so since `203ca86`
+  `StartGooglePairing` emits `PairSuccessful` synchronously and then calls
+  `Reconnect` in its own goroutine, in that order, exactly as the wrapper did
+  — except in push mode (`SetPushPairingMode`), where it skips the reconnect.
+  That opt-out was the patched libgm field `DisablePostPairConnect` until
+  this bump; it now lives in `internal/gm`, and the background-session patch
+  no longer touches pairing. Agent GM still does not reconnect anywhere else
+  after `PairSuccessful`.
 
 Google-account pairing errors, all from `pair_google.go`, all mapped in §3.5:
 `ErrNoCookies`, `ErrNoDevicesFound`, `ErrIncorrectEmoji`, `ErrPairingCancelled`,
@@ -490,7 +496,7 @@ Google-account pairing errors, all from `pair_google.go`, all mapped in §3.5:
 | Symbol | Signature | Returns |
 |---|---|---|
 | `(*Client).UploadMedia` | `(ctx context.Context, data []byte, fileName, mime string) (*gmproto.MediaContent, error)` | the whole upload: generates a random 32-byte key, AES-GCM-encrypts the bytes, `StartUploadMedia` (resumable session against `util.UploadMediaURL`), `FinalizeUploadMedia`, and returns `MediaContent{Format, MediaID, MediaName, Size, DecryptionKey, MimeType}`. **`Size` is the plaintext size.** Takes a `context.Context` since `6026696`; cancelling it aborts the HTTP requests. |
-| `(*Client).DownloadMedia` | `(ctx context.Context, mediaID string, key []byte) (io.ReadCloser, error)` | GETs `util.UploadMediaURL` with a base64 `DownloadAttachmentRequest` header and returns a streaming AES-GCM decryptor over the response body (`crypto.AESGCMDecryptStream`, since `d7b1aaf`); the caller reads it to the end and closes it. Also takes a `context.Context` since `6026696`. `internal/gm` drains it with `io.ReadAll`, so `Backend.Download` still hands back `[]byte`. |
+| `(*Client).DownloadMedia` | `(ctx context.Context, mediaID string, key []byte) (io.ReadCloser, int64, error)` | GETs `util.UploadMediaURL` with a base64 `DownloadAttachmentRequest` header and returns a streaming AES-GCM decryptor over the response body (`crypto.AESGCMDecryptStream`, since `d7b1aaf`); the caller reads it to the end and closes it. Also takes a `context.Context` since `6026696`. `internal/gm` drains it with `io.ReadAll`, so `Backend.Download` still hands back `[]byte`. Since `203ca86` (upstream #206) it also returns the decrypted size computed from `Content-Length` (or -1); Agent GM ignores it. |
 | `(*Client).DownloadAvatar` | `(ctx, url string) ([]byte, error)` | plain HTTPS GET with relay headers, for `Conversation.GroupAvatarURL`. Capped at 5 MiB by `http.MaxBytesReader` since `d7b1aaf`. |
 | `(*Client).GetFullSizeImage` | `(ctx, messageID, actionMessageID string) (*gmproto.Message, error)` | asks the phone to promote a thumbnail to full size. Agent GM calls it when a media part has a `ThumbnailMediaID` but an empty `MediaID`, and discards the result. Since `fa8b5af` (upstream #119) it returns the response's `Message` instead of the empty `GetFullSizeImageResponse`. |
 | `libgm.MimeToMediaType` | `map[string]MediaType` | the mime → `gmproto.MediaFormats` table. Agent GM uses it to reject unsupported types **before** upload with `media_unsupported_type` (§7.6). Upstream falls back to the type prefix (`image/`, `video/`, …) when the exact mime is absent; Agent GM does the same. |
@@ -547,7 +553,8 @@ Upstream's own capture URL is
    captured cookies (§7.5). **This adds an account, or resumes an existing
    one** (§4.7).
 2. Agent GM calls `AuthData.SetCookies` and then
-   `DoGaiaPairing(ctx, emojiCallback)` (`pair_google.go:300-320`).
+   `StartGaiaPairing(ctx, ctx, nil)`, the emoji callback, and
+   `FinishGaiaPairing` (the steps of the former `DoGaiaPairing`, §3.1).
 3. `StartGaiaPairing` (`pair_google.go:321-414`) signs in and enumerates the
    account's devices. **Device selection is not "the single primary"**
    (`pair_google.go:352-364`):
@@ -830,7 +837,7 @@ knowing this is not a single fixed threshold.
 
 | Event | Meaning |
 |---|---|
-| `*events.PairSuccessful{PhoneID, QRData}` | pairing done. **`QRData` is always `nil` on this path** — `DoGaiaPairing` constructs `&events.PairSuccessful{PhoneID: phoneID}` and nothing else (`pair_google.go:310`); the field is populated only by the withdrawn QR flow's `completePairing`. The **name** is vestigial upstream and does not indicate a surviving QR path. Read `PhoneID`; never dereference `QRData` |
+| `*events.PairSuccessful{PhoneID}` | pairing done. On the gaia path Agent GM constructs it itself from `FinishGaiaPairing`'s return and feeds it through the same handler; libgm emits it only from the withdrawn QR flow's `completePairing`. Upstream dropped the former `QRData` field in `203ca86` (upstream #208). |
 | `*gmproto.RevokePairData` | the phone revoked this pairing → set this account `signed_out`. **Deletes nothing** (§4.7) |
 | `*events.GaiaLoggedOut{}` | Google cookies dead → set this account `signed_out` and offer a cookie refresh (§3.2). **Deletes nothing** |
 | `*events.AccountChange{*gmproto.AccountChangeOrSomethingEvent, IsFake bool}` | the phone's active Google account changed. `IsFake=true` means it was synthesised at startup from `EncryptedData2` (`event_handler.go:105-118`), not a real change. A real change to a different Google account sets this account `account_changed` and blocks its writes; §15.4 says what to do |
@@ -923,14 +930,14 @@ message as `ErrCallerNoPermission`, so Agent GM still classifies it as
 
 ```
 module:  go.mau.fi/mautrix-gmessages
-commit:  fa8b5af
-subject: login,libgm: report Google's pairing error 49 as its own error (#195)
+commit:  203ca86
+subject: libgm,login: fix credential leaks and logout and login session bugs (#208)
 ConfigVersion (util.ConfigMessage): Year=2026 Month=9 Day=2 V1=4 V2=6
                                     (util/config.go:7-13, unchanged by this bump)
-go directive: 1.26.0 (toolchain go1.27.4)
+go directive: 1.26.0 (toolchain go1.27.5)
 ```
 
-`go.mod` pins by pseudo-version resolving to `fa8b5af`. A checkout of the
+`go.mod` pins by pseudo-version resolving to `203ca86`. A checkout of the
 upstream tree at that commit lives at `/home/nick/code/mautrix-gmessages` on
 the owner's machine and is **not** committed here; CI re-clones it for the
 fixture-validation job (§13.4).
@@ -3965,7 +3972,7 @@ What the CLI does, precisely:
    a read of `.google.com` alone is the most common way this fails.
    `__Secure-1PSIDTS` is read last, because it rotates.
 5. **Terminates Chrome immediately and deletes the profile directory**, then
-   starts `DoGaiaPairing` and prints the emoji. The deletion happens on every
+   starts the gaia pairing and prints the emoji. The deletion happens on every
    path out of the capture — success, a Chrome that died on launch, the
    timeout, and Ctrl-C — so a directory holding a logged-in Google session
    never outlives the command that made it (D33).
@@ -4091,7 +4098,7 @@ against the first and the audit row names the same value.
 
 > **It does not print when that device was last seen, and there is no
 > device count.** Both live only inside `StartGaiaPairing`, which
-> `DoGaiaPairing` — the call §3.1 mandates — does not surface; the last-seen
+> does not return the count; the last-seen
 > timestamp reaches nothing but an upstream log line
 > (`pair_google.go:352-370`). D31 records the choice.
 
@@ -4594,11 +4601,11 @@ owner's confirmation before it runs.
 
 ### 13.4 Fixtures validated against the pinned source
 
-Fixtures live in `testdata/libgm/fa8b5af/`, named for the pinned commit, and
+Fixtures live in `testdata/libgm/203ca86/`, named for the pinned commit, and
 are **source-derived, not live captures** — every identifier is a fixture
 label or a `555` number, and every key is a nonfunctional placeholder.
 
-A CI job, `fixture-validation`, clones mautrix-gmessages at `fa8b5af` and
+A CI job, `fixture-validation`, clones mautrix-gmessages at `203ca86` and
 asserts, against that tree and not against Agent GM's own code (twenty-one
 assertions):
 
@@ -4727,7 +4734,7 @@ twice):
 | Job | What |
 |---|---|
 | `check` | `devbox run check` — build, vet, `golangci-lint run`, `go test -race` |
-| `pin-consistency` | `go.mod`, `internal/gm/pin.go` and §3.6 all name `fa8b5af` |
+| `pin-consistency` | `go.mod`, `internal/gm/pin.go` and §3.6 all name `203ca86` |
 | `fixture-validation` | §13.4, against a fresh clone of the pinned upstream tree |
 | `conformance` | `devbox run conformance` against the baseline (§8.4) |
 | `lint-names` | the name lint of §13.5 |
@@ -5697,7 +5704,7 @@ add missing tools to `devbox.json` rather than installing on the host.
 | **D28** | **The account identifier is `AuthData.Mobile.SourceID`**, lowercased — the Google account address — hashed into `acct_` (§4.1) | It is the only field at `be48a58` that identifies an *account* rather than a device or a session. Upstream compares it against `Config.GetDeviceInfo().GetEmail()` to decide whether a re-authentication is the same account (`connector/login.go:267-270`) and lowercases it at sign-in (`pair_google.go:102-105`). `DestRegID`, `SessionID`, `PairingID`, `Browser.SourceID` and `FinishGaiaPairing`'s return are all device- or session-scoped; §3.2 tabulates why each is unusable. Hashing keeps the address out of IDs and URLs |
 | **D29** | **OAuth scopes are global across accounts; per-account scoping is deferred** | A scope grammar naming accounts needs accounts to exist before a token is issued, an account picker on the authorization screen, and enrollment ceilings that can name accounts that do not exist yet. None of that is worth building before the owner has met a case for it. The honest statement is made where it matters (§9.7, and the authorization screen): a token reads and sends as **any** account. An owner needing real separation runs a second Agent GM |
 | **D30** | **Signing out keeps history; only `agm accounts remove` deletes** | Losing access to an account is common — cookies expire, a phone is replaced — and losing years of searchable history because of it would be a disaster with no upside. Splitting the two makes deletion an explicit, confirmed, audited act, and makes re-pairing free: IDs derive from the account and Google's own stable IDs, so resuming reconciles rather than duplicating (§4.7) |
-| **D31** | **`agm pair` prints the chosen device's `dest_reg_uuid` and nothing more: no last-seen timestamp, and no `details.device_count` on `pairing_init_timeout`.** Recorded 2026-09-06, from the Slice 1 review | §3.1 mandates `DoGaiaPairing`, which runs `StartGaiaPairing` and `FinishGaiaPairing` back to back and returns neither the `*PairingSession` nor the candidate list. The chosen device's `LastSeen` and the number of candidates reach only an upstream log line (`pair_google.go:352-370`), and `ErrHadMultipleDevices` is wrapped with `fmt.Errorf("%w (%w)", …)` carrying no count (`pair_google.go:391-397`, fixture assertion 16). `AuthData.DestRegID` *is* set before the emoji callback fires, so the UUID is available and is what §3.2 asks to be recorded. The alternative — driving `StartGaiaPairing`/`FinishGaiaPairing` directly — would forfeit the "`DoGaiaPairing` reconnects in its own goroutine" behaviour §3.1 says Agent GM depends on and must not re-implement, for two diagnostic fields |
+| **D31** | **`agm pair` prints the chosen device's `dest_reg_uuid` and nothing more: no last-seen timestamp, and no `details.device_count` on `pairing_init_timeout`.** Recorded 2026-09-06, from the Slice 1 review | §3.1 mandates `DoGaiaPairing`, which runs `StartGaiaPairing` and `FinishGaiaPairing` back to back and returns neither the `*PairingSession` nor the candidate list. The chosen device's `LastSeen` and the number of candidates reach only an upstream log line (`pair_google.go:352-370`), and `ErrHadMultipleDevices` is wrapped with `fmt.Errorf("%w (%w)", …)` carrying no count (`pair_google.go:391-397`, fixture assertion 16). `AuthData.DestRegID` *is* set before the emoji callback fires, so the UUID is available and is what §3.2 asks to be recorded. The alternative — driving `StartGaiaPairing`/`FinishGaiaPairing` directly — would forfeit the "`DoGaiaPairing` reconnects in its own goroutine" behaviour §3.1 says Agent GM depends on and must not re-implement, for two diagnostic fields. **Since `203ca86` upstream has removed `DoGaiaPairing` and Agent GM drives `StartGaiaPairing`/`FinishGaiaPairing` directly anyway** (§3.1); the two fields could now be read from the `*PairingSession`, but that is left for a later slice |
 | **D32** | **`config_version_stale` is a health field and nothing else. There is no `config_version_stale` error code.** `GET /v1/health` and `agm health` report it as a boolean fact about the account — two version numbers that differ, observable with nothing wrong. A failure that happens while they differ is reported as Google's own status (`google_error` or `google_undocumented_status`), with both versions in `details` as *context* and a sentence saying a pin bump is worth trying. Recorded 2026-09-06 from the Slice 1 live gate; **amended 2026-09-07 from the Slice 2 live gate**, which retired the error code | The live gate saw `config_version_stale: true` (live `2026.9.3.4.6` against the pin's `2026.9.2.4.6`) while pairing, listing, sending and the echo all worked. Treating the version difference as an error would have failed a healthy deployment; treating it as invisible would have hidden the one diagnosis §15.4 gives for a conversation-creating failure. So it is surfaced, it does not change `status`, and §15.5 says what an operator does about it: nothing. The first form of this decision went further and made it an error code once a conversation-creating call had failed, on the reasoning that a failure plus a version difference is the one moment the difference matters. The Slice 2 live gate showed why that was wrong: a named group start was failing for the NAME (D34), the versions happened to differ, and the failure was relabelled `config_version_stale` — which sent the operator after the pin and discarded the status that had actually failed. Relabelling a failure by a coincidence is a worse answer than reporting it and adding the coincidence as context, so the code is retired and the context stays (§7.2) |
 | **D33** | **The pairing Chrome profile is short-lived.** It is created fresh under the platform's temporary directory for one capture and deleted the moment Chrome closes — on success, on failure, on timeout and on Ctrl-C. There is no kept profile, nothing under `$XDG_STATE_HOME/agent-gm/`, and no `--forget-browser`. **Owner decision, 2026-09-06** | A kept profile is a directory holding a live, logged-in Google session sitting on the client machine indefinitely, protected by nothing but its mode — the same blast radius as `sessions/*.enc` but with no data key in front of it, and easy to forget about. The benefit it bought was a `--refresh-cookies` that usually needed no sign-in; the owner judged a sign-in prompt per refresh to be cheap next to a permanent credential on disk. Keying it by account, and the `--forget-browser` command that existed to clean it up, both go with it |
 | **D34** | **The group name is sent on the RCS retry, not on the first `GetOrCreateConversation`.** A deliberate divergence from upstream, recorded 2026-09-07 from the Slice 2 live gate | `connector/startchat.go:186-189` at the pin sets `RCSGroupName` on the first call. The live gate found that a named start with SMS/MMS recipients **fails** there, and the same start without a name succeeds seconds later against the same phone and the same numbers. A name is an RCS group concept, and Google refuses it on the call that is still deciding whether this is an RCS group at all. So the first call asks the question and the name goes on the retry — which is where upstream puts it too once the first call returns `CREATE_RCS`; the divergence is only about the first call. The same gate showed the second half of this bug: the failure was being relabelled `config_version_stale` because the versions happened to differ, which sent the operator after the pin instead of the name (D32) |

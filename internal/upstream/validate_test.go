@@ -178,9 +178,10 @@ func TestAssertion01_SectionThreeOneSignatures(t *testing.T) {
 
 	for _, sig := range []string{
 		// Both take a context.Context since 6026696. DownloadMedia streams
-		// since d7b1aaf; the adapter drains it to []byte.
+		// since d7b1aaf; the adapter drains it to []byte. Since 203ca86
+		// (a447e8d) it also returns the decrypted size, which the adapter ignores.
 		"func (c *Client) UploadMedia(ctx context.Context, data []byte, fileName, mime string) (*gmproto.MediaContent, error) {",
-		"func (c *Client) DownloadMedia(ctx context.Context, mediaID string, key []byte) (io.ReadCloser, error) {",
+		"func (c *Client) DownloadMedia(ctx context.Context, mediaID string, key []byte) (io.ReadCloser, int64, error) {",
 		"func (c *Client) DownloadAvatar(ctx context.Context, url string) ([]byte, error) {",
 		"var MimeToMediaType = map[string]MediaType{",
 	} {
@@ -188,8 +189,9 @@ func TestAssertion01_SectionThreeOneSignatures(t *testing.T) {
 	}
 
 	for _, sig := range []string{
-		"func (c *Client) DoGaiaPairing(ctx context.Context, emojiCallback func(string)) error {",
-		"func (c *Client) StartGaiaPairing(ctx, bgCtx context.Context) (string, *PairingSession, error) {",
+		// DoGaiaPairing was removed upstream in 9ebaced; since 203ca86 Agent
+		// GM drives these two directly and passes a nil BotGuard token.
+		"func (c *Client) StartGaiaPairing(ctx, bgCtx context.Context, token *BotGuardToken) (string, *PairingSession, error) {",
 		"func (c *Client) FinishGaiaPairing(ctx context.Context, ps *PairingSession) (string, error) {",
 	} {
 		mustContain(t, pairGoogle, sig, "section 3.1 pair_google.go")
