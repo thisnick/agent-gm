@@ -72,7 +72,7 @@ Eight upstream commits, 2026-12-14 to 2026-12-16 (pseudo-version
 `v0.2612.1-0.20261216190219-203ca862b12d`, after upstream's `v0.2612.0`
 tag). Three touch only `pkg/connector` or the bridge binary and are not
 vendored: `4c5af55` (version bump to v26.12, root `go.mod`), `fd6d79a`
-(portal creation when the phone omits the conversation) and `17a2f40`
+(creating a bridged chat when the phone omits the conversation) and `17a2f40`
 (per-login inbox/archive chat sync). Five touch the vendored tree:
 
 - `9ebaced` (#198): `botguard.go`, `botguard.js` (new), `authentication.proto`,
