@@ -324,9 +324,12 @@ func (b *LibGM) HandlePush(w http.ResponseWriter, r *http.Request, token string)
 	w.WriteHeader(http.StatusCreated)
 }
 
-// SetPushPairingMode prevents the upstream post-pair active reconnect. The
-// supervisor configures the account's durable push endpoint after pairing.
-func (b *LibGM) SetPushPairingMode() { b.client.DisablePostPairConnect = true }
+// SetPushPairingMode prevents StartGooglePairing's post-pair active
+// reconnect. The supervisor configures the account's durable push endpoint
+// after pairing. Through fa8b5af this was the patched libgm field
+// DisablePostPairConnect; upstream removed DoGaiaPairing in 9ebaced, so
+// the opt-out now lives here.
+func (b *LibGM) SetPushPairingMode() { b.pushPairing.Store(true) }
 
 func (b *LibGM) SetPushLogger(log zerolog.Logger) { b.pushLog = &log }
 func (b *LibGM) pushInfo(message string) {

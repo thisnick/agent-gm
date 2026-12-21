@@ -37,6 +37,7 @@ type LibGM struct {
 	dropped     atomic.Uint64
 	unknown     atomic.Uint64
 	lastPhoneID atomicString
+	pushPairing atomic.Bool
 
 	mu           sync.Mutex
 	lastSessions []byte
@@ -51,7 +52,7 @@ var _ DroppedEventCounter = (*LibGM)(nil)
 // Agent GM always passes pk == nil to libgm.NewClient: there is no web push
 // (spec section 3.1). PairCallback is deliberately left nil -- it fires only
 // from the withdrawn QR flow's completePairing and is unreachable on the gaia
-// path, where DoGaiaPairing emits PairSuccessful directly.
+// path, where StartGooglePairing emits PairSuccessful itself.
 func New(logger zerolog.Logger) *LibGM {
 	return newFromAuth(libgm.NewAuthData(), logger)
 }
@@ -204,10 +205,16 @@ func MissingRequiredCookies(cookies map[string]string) []string {
 	return missing
 }
 
-// StartGooglePairing runs the gaia flow start to finish through
-// DoGaiaPairing, which is the call Agent GM uses (spec section 3.1). Agent GM
-// does not reconnect on its own afterwards: DoGaiaPairing reconnects in its
-// own goroutine on success (pair_google.go:311-318).
+// StartGooglePairing runs the gaia flow start to finish through upstream's
+// exported StartGaiaPairing and FinishGaiaPairing (spec section 3.1).
+// Upstream removed its DoGaiaPairing wrapper in 9ebaced, so this method now
+// does what that wrapper did: emit PairSuccessful synchronously, then
+// reconnect in its own goroutine -- unless SetPushPairingMode was called, in
+// which case the supervisor configures push and no active session is claimed.
+//
+// Agent GM has no webview, so it cannot mint a BotGuard token and always
+// passes nil. If Google demands attestation, StartGaiaPairing fails with
+// events.ErrAttestationRequired, which translateError classifies.
 func (b *LibGM) StartGooglePairing(ctx context.Context, cookies map[string]string, deviceIndex int, emoji func(string)) (PairedDevice, error) {
 	if len(cookies) == 0 {
 		return PairedDevice{}, Classify(ErrNoCookies)
@@ -232,8 +239,24 @@ func (b *LibGM) StartGooglePairing(ctx context.Context, cookies map[string]strin
 	// pairing row of spec section 3.2 its bounded lifecycle: a caller's emoji
 	// callback can read AccountAddress() and create or resume the row before
 	// the pairing is known to succeed.
-	if err := b.client.DoGaiaPairing(ctx, emoji); err != nil {
+	pairingEmoji, session, err := b.client.StartGaiaPairing(ctx, ctx, nil)
+	if err != nil {
 		return PairedDevice{}, Classify(translateError(err))
+	}
+	emoji(pairingEmoji)
+	phoneID, err := b.client.FinishGaiaPairing(ctx, session)
+	if err != nil {
+		return PairedDevice{}, Classify(translateError(err))
+	}
+	// Same order as the retired DoGaiaPairing: the event first, then the
+	// reconnect. handleEvent records the phone ID read below.
+	b.handleEvent(&events.PairSuccessful{PhoneID: phoneID})
+	if !b.pushPairing.Load() {
+		go func() {
+			if err := b.client.Reconnect(context.TODO()); err != nil {
+				b.log.Err(err).Msg("Failed to reconnect after Google pair success")
+			}
+		}()
 	}
 
 	// AuthData.Mobile.SourceID is the account identifier: the Google account
@@ -245,9 +268,7 @@ func (b *LibGM) StartGooglePairing(ctx context.Context, cookies map[string]strin
 
 	dev := PairedDevice{
 		// FinishGaiaPairing's return value, "<mobile sourceID>/<destRegDevice
-		// int>", reaches Agent GM on events.PairSuccessful, which
-		// DoGaiaPairing emits synchronously before it returns
-		// (pair_google.go:310).
+		// int>", passed through the PairSuccessful handling above.
 		PhoneID:        b.lastPhoneID.Load(),
 		AccountAddress: address,
 		DeviceIndex:    deviceIndex,
@@ -257,8 +278,8 @@ func (b *LibGM) StartGooglePairing(ctx context.Context, cookies map[string]strin
 	}
 	// DeviceLastSeen and DeviceCount are left zero: StartGaiaPairing logs the
 	// chosen device's LastSeen and the candidate count but does not return
-	// them, and DoGaiaPairing does not surface the PairingSession. Recorded
-	// in the slice report as the one section 11.4 line this cannot serve.
+	// the count. Recorded in the slice report as the one section 11.4 line
+	// this cannot serve.
 	return dev, nil
 }
 
@@ -751,7 +772,9 @@ func (b *LibGM) rawUpload(ctx context.Context, data []byte, filename, mime strin
 }
 
 func (b *LibGM) rawDownload(ctx context.Context, mediaID string, key []byte) ([]byte, error) {
-	stream, err := b.client.DownloadMedia(ctx, mediaID, key)
+	// The size return (decrypted length, or -1) is new in a447e8d; the whole
+	// body is read into memory here, so it is not needed.
+	stream, _, err := b.client.DownloadMedia(ctx, mediaID, key)
 	if err != nil {
 		return nil, Classify(translateError(err))
 	}
@@ -819,7 +842,6 @@ func (b *LibGM) handleEvent(raw any) {
 	case *events.HackySetActiveMayFail:
 		b.emit(&EventHackySetActiveMayFail{})
 	case *events.PairSuccessful:
-		// QRData is always nil on this path; it is never dereferenced.
 		b.lastPhoneID.Store(e.PhoneID)
 		b.emit(&EventPairSuccessful{PhoneID: e.PhoneID})
 	case *events.GaiaLoggedOut:

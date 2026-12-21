@@ -9,7 +9,7 @@ page is the record they write to.
 
 | Dependency | Pinned | Why this one | Bumped on |
 |---|---|---|---|
-| `go.mau.fi/mautrix-gmessages` (`pkg/libgm`) | `fa8b5afa597206033e41be01c5643f25f0163cd6` (`fa8b5af`), `ConfigVersion` 2026.9.2 (unchanged) | The Google Messages client library. Its `ConfigVersion` must be current enough for Google to accept conversation creation | `fd59202` → `fa8b5af`, automated gate only — **live gate outstanding**; see Bumps below |
+| `go.mau.fi/mautrix-gmessages` (`pkg/libgm`) | `203ca862b12d35f7d9de6573aa9e3d7fee0c616a` (`203ca86`), `ConfigVersion` 2026.9.2 (unchanged) | The Google Messages client library. Its `ConfigVersion` must be current enough for Google to accept conversation creation | `fa8b5af` → `203ca86`, automated gate only — **live gate outstanding**; see Bumps below |
 | `github.com/modelcontextprotocol/go-sdk` | `v1.7.0` | The MCP protocol layer. It decides the JSON-RPC framing, the `WWW-Authenticate` challenge on `/mcp` and the RFC 9728 handler | initial pin, `v1.0.0` |
 | Node | `22` (`devbox.json`, and `actions/setup-node` in `release.yml`) | Runs the `@agent-gm/cli` postinstall shim and packs the npm tarball | initial pin, `v1.0.0` |
 | npm | `>= 11.5.1`, installed into a scratch prefix by `release.yml` and passed to `scripts/release.sh` as `AGENT_GM_NPM` | Trusted publishing (OIDC) is not implemented before 11.5.1: an older npm publishes unauthenticated and the registry answers `404`. Node 22 ships npm 10 | `v1.0.1` |
@@ -65,6 +65,117 @@ without cloning anything:
 A bump with no entry here is a bump nobody can review later.
 
 ## Bumps
+
+## `libgm` fa8b5af → 203ca86 (unreleased, live gate outstanding)
+
+Eight upstream commits, 2026-12-14 to 2026-12-16 (pseudo-version
+`v0.2612.1-0.20261216190219-203ca862b12d`, after upstream's `v0.2612.0`
+tag). Three touch only `pkg/connector` or the bridge binary and are not
+vendored: `4c5af55` (version bump to v26.12, root `go.mod`), `fd6d79a`
+(portal creation when the phone omits the conversation) and `17a2f40`
+(per-login inbox/archive chat sync). Five touch the vendored tree:
+
+- `9ebaced` (#198): `botguard.go`, `botguard.js` (new), `authentication.proto`,
+  `http.go`, `pair_google.go`. **Breaking:** `DoGaiaPairing` and
+  `GaiaPairingState` are removed, and `StartGaiaPairing` takes a third
+  argument, `token *BotGuardToken`, an attestation token a webview mints by
+  running the embedded `BotGuardExtractJS`. The sign-in request's unnamed
+  `Inner.SomeData` is renamed `RefreshKey`, and a `BotGuardToken` (field 39) is
+  added. `signInGaia` is folded into `signInGaiaGetToken`;
+  `PairedPhoneRegistered` and `HasOtherGaiaPhone` now use
+  `signInGaiaInitial`, which omits the refresh key. `http.go` gains
+  `makeProtobufHTTPRequestFull`, which can set or delete per-request headers
+  (the token's `User-Agent`/`Sec-Ch-Ua*`). Agent GM passes `nil`, so headers
+  and payload are as before. If Google demands attestation, pairing fails with
+  `events.ErrAttestationRequired`, which Agent GM still classifies as
+  `google_permission_denied` (see the `fa8b5af` entry). Upstream's connector
+  then shows a webview step, which Agent GM has no equivalent for.
+  **Agent GM change:** `internal/gm.StartGooglePairing` now runs
+  `StartGaiaPairing(ctx, ctx, nil)`, the emoji callback and
+  `FinishGaiaPairing` itself. It then feeds `events.PairSuccessful` through
+  its own handler synchronously and, unless `SetPushPairingMode` was called,
+  `Reconnect`s in a goroutine. These are the steps and the order of the
+  deleted wrapper. The push-mode opt-out moved out of libgm into a
+  `LibGM.pushPairing` flag (see the patch entry below).
+- `ce5b0a3` (#196): `client.go`, `longpoll.go`, `methods.go`,
+  `session_handler.go`. `SessionHandler.sessionID` is now an
+  `atomic.Pointer[string]` (read through `CurrentSessionID()`).
+  `SetActiveSession` and `requestUpdatesAfterGap` both go through a new
+  `getUpdates(ctx, newSession)`, serialised by `getUpdatesLock` (an
+  `exsync.ChanMutex`). Only `SetActiveSession` resets the session ID;
+  the gap catch-up reuses it unless it is empty. `cancelAllResponseWaiters`
+  now also cancels pending `getUpdates` waiters with `ErrConnectionClosed`.
+  This removes the old `sessionID` data race, so `requestUpdatesAfterGap`'s
+  goroutine no longer reads a plain string field.
+- `58cb852` (#200): `longpoll.go`. `doLongPoll` clears `longPollingConn` with
+  `CompareAndSwap` against its own connection, so a newer connection stored
+  by a concurrent reconnect is no longer clobbered. The connector half makes
+  a Google relogin `Disconnect` before `Connect`. Agent GM's re-auth path
+  is not that code.
+- `a447e8d` (#206): `crypto/aesgcmstream.go`, `media.go`. **Breaking:**
+  `DownloadMedia` returns `(io.ReadCloser, int64, error)`. The new middle value
+  is the plaintext size computed from `Content-Length` via the new
+  `AESGCMDecryptStream.DecryptedSize`, or -1. It also rejects a stream header
+  whose chunk size is not larger than nonce plus tag. `rawDownload` discards
+  the size, because it reads the whole body anyway. Assertion 1 and the spec
+  §3.1 row were updated.
+- `203ca86` (#208): `events/qr.go`, `http.go`, `pair.go`.
+  `events.PairSuccessful.QRData` is removed (Agent GM never read it). The
+  success debug log in `typedHTTPResponse` no longer dumps the response body
+  or parsed message, which could include tokens. `Unpair` only takes the gaia
+  path when the session is a Google account.
+
+- **`ConfigVersion`**: 2026.9.2 → 2026.9.2 (unchanged).
+- **Symbols in spec §3.1 that changed**: `DoGaiaPairing` removed (row now
+  records the removal); `StartGaiaPairing` signature; `DownloadMedia`
+  signature; `events.PairSuccessful` loses `QRData` (spec event-table row updated). Added:
+  `BotGuardToken`, `ParseBotGuardToken`, `BotGuardClientError`,
+  `BotGuardExtractJS`, `gmproto.BotGuardToken`,
+  `AESGCMDecryptStream.DecryptedSize`. D31's rationale is annotated, because
+  the `DoGaiaPairing` it relied on is gone.
+- **Delivery-state and event vocabulary**: no change to message statuses or
+  `ActionType`s. Event `PairSuccessful` lost a field. Proto: sign-in field 36
+  renamed (`RefreshKey`, same number and type); new field 39.
+- **Wire behaviour that changed**: with a nil token, none for pairing.
+  `PairedPhoneRegistered`/`HasOtherGaiaPhone` now sign in without the refresh
+  key. `GET_UPDATES` calls are serialised, and the gap catch-up keeps the
+  current session ID.
+- **`go.mod` in the nested module**: toolchain go1.27.4 → go1.27.5;
+  `go.mau.fi/util` → `v0.12.0`, `maunium.net/go/mautrix` → `v0.34.0`,
+  `golang.org/x/crypto` v0.60.0 → v0.62.0, `x/exp`, `x/net` v0.65.0,
+  `x/sys` v0.51.0, `x/text` v0.45.0, plus indirect `websocket`, `go-sqlite3`,
+  `goid`, `gjson` and `goldmark` bumps. The root `go mod tidy` raised
+  `coder/websocket`, `go.mau.fi/util`, `x/crypto`, `x/text`, `x/exp`, `x/net`
+  and `x/sys` to match.
+- **Interaction with the maintained patch**: one piece retired and one hunk
+  ported by hand. The `DisablePostPairConnect` field (`client.go`) and its
+  check in `DoGaiaPairing` (`pair_google.go`) are **retired**. The function
+  they patched no longer exists upstream, and the opt-out now lives in
+  Agent GM, as `AGENT_GM_PATCHES.md` had anticipated. `RunBackground`'s
+  session-ID initialisation was ported by intent to the new atomic field:
+  `if c.CurrentSessionID() == "" { c.sessionHandler.ResetSessionID() }`.
+  Every other hunk applied with offsets only. The patch was regenerated, and
+  new-base reconstruction matches the vendored tree exactly, including
+  `go.mod`, `go.sum`, both licenses and the `build.sh` mode.
+- **Race suppressions**: the `sessionID` read that the previous entry noted is
+  now atomic upstream.
+- **Follow-ups (not in this bump)**: decide whether Agent GM should surface
+  `events.ErrAttestationRequired` as its own code now that a BotGuard path
+  exists upstream (Agent GM cannot mint tokens without a browser; `agm pair`'s
+  Chrome capture could, in principle, run `BotGuardExtractJS`); populate
+  D31's last-seen/count from the now-available `*PairingSession`; use
+  `DownloadMedia`'s size to stream instead of buffering. Earlier follow-ups
+  still stand.
+- **Gate**: automated only. Passed: `pin-consistency`, `go build`, `go vet`,
+  root `go test -race ./...` (all packages), the nested `pkg/libgm` tests under
+  `-race` (including upstream's new `crypto` tests), and `fixture-validation`
+  against a fresh `203ca86` clone (after updating assertion 1 for
+  `DownloadMedia` and `StartGaiaPairing` and dropping `DoGaiaPairing`).
+  `golangci-lint` could not run here (the installed binary predates Go 1.27).
+  `conformance` was not run. **Live gate**: **not recorded**, and this bump
+  changes the pairing call sequence. Spec §3.6(d) requires the maintainer to
+  pair (in both active and push mode, confirming that push mode still makes no
+  active reconnect), list, send one text and receive a reply by hand.
 
 ## `libgm` fd59202 → fa8b5af (unreleased, live gate outstanding)
 

@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 // RunBackground serves one push or RPC batch without claiming an active
@@ -16,8 +14,8 @@ func (c *Client) RunBackground(ctx context.Context, request func(context.Context
 	if err := c.checkLoggedIn(); err != nil {
 		return err
 	}
-	if c.sessionHandler.sessionID == "" {
-		c.sessionHandler.sessionID = uuid.NewString()
+	if c.CurrentSessionID() == "" {
+		c.sessionHandler.ResetSessionID()
 	}
 	c.backgroundBusy.Store(true)
 	defer c.backgroundBusy.Store(false)

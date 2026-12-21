@@ -62,10 +62,8 @@ type EventHackySetActiveMayFail struct{}
 
 // --- pairing (pkg/libgm/pair.go, pkg/libgm/pair_google.go) ------------------
 
-// EventPairSuccessful means pairing completed. events.PairSuccessful.QRData
-// is always nil on the gaia path -- DoGaiaPairing constructs the event with
-// PhoneID and nothing else (pair_google.go:310) -- so the field is not
-// carried here at all and cannot be dereferenced.
+// EventPairSuccessful means pairing completed. It carries only the phone ID;
+// upstream dropped events.PairSuccessful.QRData in 203ca86.
 type EventPairSuccessful struct {
 	PhoneID string
 }
