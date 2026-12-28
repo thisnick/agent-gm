@@ -671,7 +671,11 @@ Two caveats, both recorded rather than defended:
 pairing.** They live in `AuthData.Cookies`, are attached to *every* subsequent
 request (`http.go:58`, `client.go:407`,
 `session_handler.go:62,88,151,382`, `longpoll.go:519`), and are rotated in
-place by `UpdateCookiesFromResponse` (`client.go:73-81`). `HasCookies()` is
+place by `UpdateCookiesFromResponse` (`client.go:124-157`). Since `9c9295b`
+(upstream #219) that call also deletes expired cookies, refuses to persist a
+change from a redirected response or one that drops a `libgm.RequiredCookies`
+entry (the live map takes it, `MarshalJSON` writes the last accepted one),
+and emits `events.CookiesUpdated` for an accepted change. `HasCookies()` is
 part of `IsLoggedIn()` (`client.go:361`) and selects the unpair path
 (`pair.go:164`).
 
@@ -767,11 +771,14 @@ Rules:
   makes the rename atomic; the name is per account so two accounts persisting
   at once cannot collide even if the writer were ever made concurrent.
 - Persisted per account on: that account's `events.PairSuccessful`,
-  `events.AuthTokenRefreshed`, every successful `Connect`, and graceful
+  `events.AuthTokenRefreshed`, `events.CookiesUpdated` (since `9c9295b`), every successful `Connect`, and graceful
   shutdown. Also on a 5-minute timer if the
-  in-memory `AuthData` differs from what was last written — **cookies mutate
-  in place via `UpdateCookiesFromResponse` (`client.go:73-81`) with no event**,
-  so the timer is the only thing that captures a rotation.
+  in-memory `AuthData` differs from what was last written. Since `9c9295b`
+  an accepted cookie change emits `events.CookiesUpdated`
+  (`http.go:110-119`), which Agent GM maps to `EventCookiesUpdated` and
+  persists on as it does for `AuthTokenRefreshed`; through `203ca86` cookies
+  changed with no event and the timer was the only thing that captured a
+  rotation. It stays as the backstop.
 - File mode `0600`. Never logged, never included in a diagnostics bundle,
   never returned by any API. On the gaia flow it contains live Google account
   cookies (§3.2), which governs how backups of it are handled (§15.2).
@@ -805,6 +812,7 @@ increments that account's `unknown_events` counter in health.
 |---|---|---|
 | `*events.ClientReady{SessionID, Conversations}` | long poll established, with the initial conversation list | mark `connected`; upsert those conversations; kick backfill (§5.2) |
 | `*events.AuthTokenRefreshed{}` | tachyon token rotated | persist `AuthData` |
+| `*events.CookiesUpdated{}` | since `9c9295b` (upstream #219): a response changed the Google cookies and libgm accepted the change | persist `AuthData` (`EventCookiesUpdated`) |
 | `*events.ListenTemporaryError{Error}` | poll dropped, will retry | session → `degraded`; health counter; no user-visible failure |
 | `*events.ListenRecovered{}` | poll back | session → `connected` |
 | `*events.ListenFatalError{Error}` | poll cannot continue | see the matching rule below |
@@ -930,14 +938,14 @@ message as `ErrCallerNoPermission`, so Agent GM still classifies it as
 
 ```
 module:  go.mau.fi/mautrix-gmessages
-commit:  203ca86
-subject: libgm,login: fix credential leaks and logout and login session bugs (#208)
+commit:  9c9295b
+subject: libgm,handlegmessages: save cookies when Google changes them (#219)
 ConfigVersion (util.ConfigMessage): Year=2026 Month=9 Day=2 V1=4 V2=6
                                     (util/config.go:7-13, unchanged by this bump)
 go directive: 1.26.0 (toolchain go1.27.5)
 ```
 
-`go.mod` pins by pseudo-version resolving to `203ca86`. A checkout of the
+`go.mod` pins by pseudo-version resolving to `9c9295b`. A checkout of the
 upstream tree at that commit lives at `/home/nick/code/mautrix-gmessages` on
 the owner's machine and is **not** committed here; CI re-clones it for the
 fixture-validation job (§13.4).
@@ -4601,11 +4609,11 @@ owner's confirmation before it runs.
 
 ### 13.4 Fixtures validated against the pinned source
 
-Fixtures live in `testdata/libgm/203ca86/`, named for the pinned commit, and
+Fixtures live in `testdata/libgm/9c9295b/`, named for the pinned commit, and
 are **source-derived, not live captures** — every identifier is a fixture
 label or a `555` number, and every key is a nonfunctional placeholder.
 
-A CI job, `fixture-validation`, clones mautrix-gmessages at `203ca86` and
+A CI job, `fixture-validation`, clones mautrix-gmessages at `9c9295b` and
 asserts, against that tree and not against Agent GM's own code (twenty-one
 assertions):
 
@@ -4734,7 +4742,7 @@ twice):
 | Job | What |
 |---|---|
 | `check` | `devbox run check` — build, vet, `golangci-lint run`, `go test -race` |
-| `pin-consistency` | `go.mod`, `internal/gm/pin.go` and §3.6 all name `203ca86` |
+| `pin-consistency` | `go.mod`, `internal/gm/pin.go` and §3.6 all name `9c9295b` |
 | `fixture-validation` | §13.4, against a fresh clone of the pinned upstream tree |
 | `conformance` | `devbox run conformance` against the baseline (§8.4) |
 | `lint-names` | the name lint of §13.5 |

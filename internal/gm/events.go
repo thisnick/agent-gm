@@ -20,6 +20,12 @@ type EventClientReady struct {
 // EventAuthTokenRefreshed means the tachyon token rotated; persist AuthData.
 type EventAuthTokenRefreshed struct{}
 
+// EventCookiesUpdated means a response changed the Google cookies in a way
+// libgm accepted (upstream #219, since 9c9295b); persist AuthData. Changes
+// from a redirected response, or one that dropped a required cookie, are
+// not reported and are kept out of the marshalled session.
+type EventCookiesUpdated struct{}
+
 // EventListenTemporaryError means the poll dropped and will retry.
 type EventListenTemporaryError struct{ Err error }
 
