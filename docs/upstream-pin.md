@@ -9,7 +9,7 @@ page is the record they write to.
 
 | Dependency | Pinned | Why this one | Bumped on |
 |---|---|---|---|
-| `go.mau.fi/mautrix-gmessages` (`pkg/libgm`) | `203ca862b12d35f7d9de6573aa9e3d7fee0c616a` (`203ca86`), `ConfigVersion` 2026.9.2 (unchanged) | The Google Messages client library. Its `ConfigVersion` must be current enough for Google to accept conversation creation | `fa8b5af` → `203ca86`, automated gate only — **live gate outstanding**; see Bumps below |
+| `go.mau.fi/mautrix-gmessages` (`pkg/libgm`) | `9c9295b99c3d9335878292286f6d8a11db81f003` (`9c9295b`), `ConfigVersion` 2026.9.2 (unchanged) | The Google Messages client library. Its `ConfigVersion` must be current enough for Google to accept conversation creation | `203ca86` → `9c9295b`, automated gate only — **live gate outstanding**; see Bumps below |
 | `github.com/modelcontextprotocol/go-sdk` | `v1.7.0` | The MCP protocol layer. It decides the JSON-RPC framing, the `WWW-Authenticate` challenge on `/mcp` and the RFC 9728 handler | initial pin, `v1.0.0` |
 | Node | `22` (`devbox.json`, and `actions/setup-node` in `release.yml`) | Runs the `@agent-gm/cli` postinstall shim and packs the npm tarball | initial pin, `v1.0.0` |
 | npm | `>= 11.5.1`, installed into a scratch prefix by `release.yml` and passed to `scripts/release.sh` as `AGENT_GM_NPM` | Trusted publishing (OIDC) is not implemented before 11.5.1: an older npm publishes unauthenticated and the registry answers `404`. Node 22 ships npm 10 | `v1.0.1` |
@@ -65,6 +65,99 @@ without cloning anything:
 A bump with no entry here is a bump nobody can review later.
 
 ## Bumps
+
+## `libgm` 203ca86 → 9c9295b (unreleased, live gate outstanding)
+
+Twelve upstream commits, 2026-12-21 to 2026-12-22 (pseudo-version
+`v0.2612.1-0.20261222153721-9c9295b99c3d`, after upstream's `v0.2612.0`
+tag). Eight touch only `pkg/connector`, CI or Docker and are not vendored:
+`bf85401` (#221, RCS-group power levels after leaving), `484068a` (#220,
+no state echoes for leaves), `411742a` (Alpine 3.25), `51be2cb` (CI checks
+that `go.mod` dependencies are on default branches), `52217b0` (#211,
+`deduplicateDM` timestamp), `3e70fe6` (#213, catch-up sync before live
+events when push throttling ends), `0276721` (#216, un-uploaded RBM JSON
+media parts) and `34608b5` (#217, delayed pending-attachment requests).
+Four touch the vendored tree:
+
+- `9c9295b` (#219): `client.go`, `events/ready.go`, `http.go`.
+  `UpdateCookiesFromResponse` now returns a `CookieUpdate{Changed, Rejected}`
+  and builds a new map instead of mutating in place. A cookie with a negative
+  `MaxAge`, or an `Expires` in the past, is deleted. If the response came
+  through a redirect, or the change would drop one of the newly exported
+  `libgm.RequiredCookies` (`SID`, `HSID`, `OSID`, `SSID`, `APISID`,
+  `SAPISID`), the live map still takes the change but it is marked rejected:
+  `AuthData.MarshalJSON` then writes the unexported `lastAcceptedCookies`
+  instead, so a save persists only accepted changes. `SetCookies` clears that
+  state. A new `Client.updateCookies` (used by `fetchConfig` and
+  `makeProtobufHTTPRequestFull`) logs rejected changes at debug and fires the
+  new **`events.CookiesUpdated`** for accepted ones. It fires synchronously,
+  on whatever goroutine made the request. Upstream's connector saves the
+  session on it. **Agent GM change:** `internal/gm` maps it to
+  `EventCookiesUpdated`, and `Account.Apply` persists the session on it the
+  same way it does for `EventAuthTokenRefreshed`
+  (`TestCookiesUpdatedPersistsTheSession`). Before this, a rotated cookie
+  was saved only by the 5-minute dirty timer. That timer stays as the
+  backstop. `login.go` reads `libgm.RequiredCookies` instead of its own local
+  list, so fixture assertion 15 now reads the list from `client.go`.
+- `e1384dc` (#212): `client.go`. `NewClient` raises
+  `httpSettings.ResponseHeaderTimeout` to at least 30 s. Agent GM passes
+  `exhttp.SensibleClientSettings` (10 s), so every libgm request, the long
+  poll included, now waits up to 30 s for response headers.
+- `7da0e91` (#215): `media.go`. When `DownloadMedia` cannot read the stream
+  header, it logs status, protocol, lengths, the first three body bytes (hex)
+  and some `X-Goog-*` headers through `zerolog.Ctx(ctx)` before returning
+  the same error. Agent GM's request context carries no zerolog logger, so
+  the line goes to zerolog's disabled default and Agent GM sees no change.
+  The returned error and size are unchanged.
+- `5f88ecd` (#218): `event_handler.go`. The `HandleRPCMsg` decrypt-failure
+  log gains `timestamp`, `start_execute`, `skip_count`, `hmac_failures` and
+  `dest_paired_at`. The HMAC-limit `ListenFatalError` is now raised after the
+  log line and the ACK queueing, not before. The same condition and limit
+  apply.
+
+- **`ConfigVersion`**: 2026.9.2 → 2026.9.2 (unchanged).
+- **Symbols in spec §3.1 that changed**: `AuthData.UpdateCookiesFromResponse`
+  signature (returns `CookieUpdate`); added `RequiredCookies`,
+  `CookieUpdate`, `events.CookiesUpdated`. Fixture assertion 1 (signature) and
+  assertion 15 (required-cookie list location) were updated; the spec's
+  cookie-rotation and persistence paragraphs and the §3.4 event table now
+  describe the event.
+- **Delivery-state and event vocabulary**: one new event,
+  `events.CookiesUpdated`. No message-status, `ActionType` or protobuf
+  changes.
+- **Wire behaviour that changed**: none on the wire. Locally, the response
+  header timeout is now 30 s instead of 10 s. Cookies a response expires are
+  deleted instead of being kept with their old value. Cookie changes from a
+  redirected response, or ones that drop a required cookie, are no longer
+  saved to disk.
+- **`go.mod` in the nested module**: `go.mau.fi/util` v0.12.0 →
+  `v0.12.1-0.20261216160501-f1666fa6a536`, `maunium.net/go/mautrix` v0.34.0 →
+  `v0.34.1-0.20261221174311-7662dd0bd070`. The root `go mod tidy` raised
+  `go.mau.fi/util` to match.
+- **Interaction with the maintained patch**: none. The patch applied cleanly
+  with offsets only (`client.go` hunks by 62 to 65 lines). It was
+  regenerated (only `@@` line numbers and `index` lines moved), and new-base
+  reconstruction matches the vendored tree exactly, including `go.mod`,
+  `go.sum`, both licenses and the `build.sh` mode. `refreshAuthTokenContext`
+  still goes through `makeProtobufHTTPRequest*`, so it now reaches
+  `updateCookies` and can fire `CookiesUpdated` inside a background batch.
+- **Race suppressions**: no change. `HandleRPCMsg`'s new `skip_count` log
+  field reads `skipCount` in the frame that race 1 already names. The cookie
+  code is behind `CookiesLock`.
+- **Follow-ups (not in this bump)**: in push mode, `PersistSession` waits
+  for the passive gate, so an `EventCookiesUpdated` (like an
+  `EventAuthTokenRefreshed` before it) raised inside a batch holds the
+  account's event loop until the batch ends. Events buffer meanwhile, up to
+  `EventBufferSize` (1024). Consider persisting asynchronously, as upstream's
+  connector does. Earlier follow-ups still stand.
+- **Gate**: automated only. Passed: `pin-consistency`, `go build`,
+  root `go test ./...` (all packages), the nested `pkg/libgm` tests under
+  `-race`, and `fixture-validation` against a fresh `9c9295b` clone. Not run:
+  `golangci-lint`, `conformance`, `devbox run check` (no Devbox in the
+  environment that made this bump). **Live gate**: **not recorded**. Spec
+  §3.6(d) requires the maintainer to pair, list, send one text and receive a
+  reply by hand. For this bump, also confirm the session file is rewritten
+  after a cookie rotation.
 
 ## `libgm` fa8b5af → 203ca86 (unreleased, live gate outstanding)
 

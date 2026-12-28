@@ -147,10 +147,13 @@ func TestAssertion01_SectionThreeOneSignatures(t *testing.T) {
 		{"client.go", "func (ad *AuthData) AuthNetwork() string {"},
 		{"client.go", "func (ad *AuthData) HasCookies() bool {"},
 		{"client.go", "func (ad *AuthData) SetCookies(cookies map[string]string) {"},
-		{"client.go", "func (ad *AuthData) UpdateCookiesFromResponse(resp *http.Response) {"},
+		// Returns a CookieUpdate since 9c9295b (upstream #219); libgm emits
+		// events.CookiesUpdated for accepted changes.
+		{"client.go", "func (ad *AuthData) UpdateCookiesFromResponse(resp *http.Response) (update CookieUpdate) {"},
 	} {
 		mustContain(t, client, c.sig, "section 3.1 "+c.file)
 	}
+	mustContain(t, read(t, dir, "pkg", "libgm", "events", "ready.go"), "type CookiesUpdated struct{}", "section 3.4 events.CookiesUpdated")
 
 	for _, sig := range []string{
 		"func (c *Client) ListConversations(ctx context.Context, req *gmproto.ListConversationsRequest) (*gmproto.ListConversationsResponse, error) {",
@@ -547,15 +550,20 @@ func TestAssertion14_GenerateTmpID(t *testing.T) {
 	}
 }
 
-// Assertion 15: the gaia required-cookie list is still exactly
+// Assertion 15: the gaia required-cookie list (libgm.RequiredCookies since
+// 9c9295b) is still exactly
 // SID, HSID, OSID, SSID, APISID, SAPISID, with OSID scoped to
 // messages.google.com and the rest to .google.com.
 func TestAssertion15_GaiaCookies(t *testing.T) {
 	dir := upstreamDir(t)
 	src := read(t, dir, "pkg", "connector", "login.go")
-	mustContain(t, src,
-		`requiredCookies := []string{"SID", "HSID", "OSID", "SSID", "APISID", "SAPISID"}`,
+	// Since 9c9295b (upstream #219) the list is libgm.RequiredCookies, which
+	// login.go reads and UpdateCookiesFromResponse uses to reject a response
+	// that drops one of them.
+	mustContain(t, read(t, dir, "pkg", "libgm", "client.go"),
+		`var RequiredCookies = []string{"SID", "HSID", "OSID", "SSID", "APISID", "SAPISID"}`,
 		"required cookie list")
+	mustContain(t, src, "slices.Contains(libgm.RequiredCookies, cookie)", "login.go uses libgm.RequiredCookies")
 	mustContain(t, src, `"OSID":             "messages.google.com",`, "OSID domain")
 	for _, c := range []string{"SID", "HSID", "SSID", "APISID", "SAPISID", "__Secure-1PSIDTS"} {
 		if !regexp.MustCompile(`"` + regexp.QuoteMeta(c) + `":\s+"\.google\.com",`).MatchString(src) {

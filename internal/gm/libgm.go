@@ -819,6 +819,8 @@ func (b *LibGM) handleEvent(raw any) {
 		b.emit(&EventClientReady{SessionID: e.SessionID, Conversations: conv})
 	case *events.AuthTokenRefreshed:
 		b.emit(&EventAuthTokenRefreshed{})
+	case *events.CookiesUpdated:
+		b.emit(&EventCookiesUpdated{})
 	case *events.ListenTemporaryError:
 		b.emit(&EventListenTemporaryError{Err: translateError(e.Error)})
 	case *events.ListenRecovered:
@@ -934,9 +936,11 @@ func (b *LibGM) LoadSession(data []byte) error {
 }
 
 // SessionDirty compares the in-memory AuthData against what was last
-// marshalled. Cookies mutate in place via UpdateCookiesFromResponse with no
-// event (client.go:73-81), so the 5-minute timer of spec section 3.3 is the
-// only thing that captures a rotation, and this is how it decides.
+// marshalled. Since 9c9295b an accepted cookie change also emits
+// EventCookiesUpdated, which persists at once; the 5-minute timer of spec
+// section 3.3 stays as the backstop and this is how it decides. AuthData's
+// MarshalJSON writes only accepted cookies, so a rejected change alone does
+// not make the session dirty.
 func (b *LibGM) SessionDirty() bool {
 	if b.push != nil {
 		return true

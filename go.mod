@@ -13,8 +13,8 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/modelcontextprotocol/go-sdk v1.7.0
 	github.com/rs/zerolog v1.35.1
-	go.mau.fi/mautrix-gmessages v0.2612.1-0.20261216190219-203ca862b12d
-	go.mau.fi/util v0.12.0
+	go.mau.fi/mautrix-gmessages v0.2612.1-0.20261222153721-9c9295b99c3d
+	go.mau.fi/util v0.12.1-0.20261216160501-f1666fa6a536
 	golang.org/x/crypto v0.62.0
 	golang.org/x/oauth2 v0.35.0
 	golang.org/x/text v0.45.0

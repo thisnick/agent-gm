@@ -624,7 +624,7 @@ func (s *Supervisor) SignOut(ctx context.Context, a *Account) error {
 }
 
 // PersistSession writes this account's session file. It is called on
-// PairSuccessful, on AuthTokenRefreshed, on every successful Connect, on
+// PairSuccessful, on AuthTokenRefreshed, on CookiesUpdated, on every successful Connect, on
 // graceful shutdown, and on the 5-minute dirty timer (spec section 3.3).
 func (a *Account) PersistSession(ctx context.Context) error {
 	p, ok := a.Backend.(gm.SessionPersister)
@@ -685,7 +685,7 @@ func (a *Account) Apply(ctx context.Context, ev gm.Event) {
 		}
 		a.setState(ctx, StateConnected, ReasonNone)
 
-	case *gm.EventAuthTokenRefreshed:
+	case *gm.EventAuthTokenRefreshed, *gm.EventCookiesUpdated:
 		if err := a.PersistSession(ctx); err != nil {
 			a.warn("persisting session failed", err)
 		}

@@ -775,3 +775,38 @@ func TestPairingWithAnImplausibleAddressCreatesNothing(t *testing.T) {
 		})
 	}
 }
+
+// An accepted cookie change persists the session at once, the same as a
+// token refresh, rather than waiting for the 5-minute dirty timer. libgm has
+// emitted events.CookiesUpdated since 9c9295b (upstream #219).
+func TestCookiesUpdatedPersistsTheSession(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		event gm.Event
+	}{
+		{"cookies updated", &gm.EventCookiesUpdated{}},
+		{"auth token refreshed", &gm.EventAuthTokenRefreshed{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			clk := clock.NewFake()
+			h := newHarness(t, clk)
+			backend := fake.New("owner@example.com", fake.WithClock(clk))
+			acct, err := h.sup.Pair(ctx, backend, cookies(), 0, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pump(ctx, acct)
+			if err := h.sessions.Shred(acct.ID); err != nil {
+				t.Fatal(err)
+			}
+			if h.sessions.Present(acct.ID) {
+				t.Fatal("the session file survived Shred")
+			}
+			acct.Apply(ctx, tc.event)
+			if !h.sessions.Present(acct.ID) {
+				t.Errorf("%T did not persist the session", tc.event)
+			}
+		})
+	}
+}
